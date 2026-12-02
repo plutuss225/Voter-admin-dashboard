@@ -1,0 +1,43 @@
+"use client";
+
+import { Download } from "lucide-react";
+import { Card } from "@/components/ui/Card";
+import { PCMC_WARDS } from "@/lib/data/pcmc-data";
+import { downloadWardsCsv } from "@/lib/utils/format";
+import { useDashboard } from "@/lib/context/DashboardContext";
+
+export function HeroBanner() {
+  const { selectedWard, showToast } = useDashboard();
+
+  const handleExportCsv = () => {
+    const scopeWards = selectedWard ? [selectedWard] : PCMC_WARDS;
+    const filename = selectedWard
+      ? `pcmc-${selectedWard.code.toLowerCase()}-roll-2024.csv`
+      : "pcmc-all-32-wards-roll-2024.csv";
+    downloadWardsCsv(scopeWards, filename);
+    showToast(`Exported ${scopeWards.length} ward roll record(s) to ${filename}`);
+  };
+
+  return (
+    <Card className="relative overflow-hidden border-[#F1DFCE] bg-gradient-to-r from-[#FFFDFB] via-[#FEF7F0] to-[#FBEBD9] p-4 sm:p-5">
+      {/* Subtle decorative warm arc matching reference */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-16 -right-14 h-56 w-56 rounded-full bg-[#F7D7BC]/55"
+      />
+
+      <div className="relative flex flex-col items-stretch justify-end gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+        <div className="flex w-full shrink-0 flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#E4DDD5] bg-[#FAF7F3] px-4 text-[13px] font-semibold text-[#292524] shadow-2xs transition-colors hover:bg-white sm:w-auto"
+          >
+            <Download className="h-4 w-4 text-[#57534E]" />
+            <span>Export Ward Roll CSV</span>
+          </button>
+        </div>
+      </div>
+    </Card>
+  );
+}
