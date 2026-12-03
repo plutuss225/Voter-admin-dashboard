@@ -49,3 +49,41 @@ body {
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
+@keyframes skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.skeleton-surface {
+  background: linear-gradient(
+    90deg,
+    #efeae3 0%,
+    #f8f5f0 45%,
+    #efeae3 90%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.6s ease-in-out infinite;
+}
+
+.skeleton-surface-peach {
+  background: linear-gradient(
+    90deg,
+    #f6dfd0 0%,
+    #fdf0e6 45%,
+    #f6dfd0 90%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-surface,
+  .skeleton-surface-peach {
+    animation: none;
+  }
+}

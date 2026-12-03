@@ -2,14 +2,35 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
+import axios from "axios";
+import {
+  getCurrentAdminProfile,
+  parseAdminProfileError,
+} from "@/lib/api/auth";
+import {
+  getAdminDashboardWards,
+  parseDashboardWardsError,
+} from "@/lib/api/dashboard";
+import {
+  getVoterStatusColors,
+  type VoterStatusColor,
+} from "@/lib/api/voters";
+import {
+  clearAuthSession,
+  getStoredAuthSession,
+  saveAuthSession,
+  subscribeAuthSession,
+  type AdminAuthSession,
+} from "@/lib/auth/session";
 import { PCMC_WARDS, SAMPLE_VOTERS } from "@/lib/data/pcmc-data";
-import { createClient } from "@/lib/supabase/client";
 import type {
   Form6Submission,
   VoterRecord,
@@ -21,6 +42,7 @@ interface AuthProfile {
   displayName: string;
   initials: string;
   roleLabel: string;
+  partyName: string | null;
 }
 
 interface DashboardContextValue {
@@ -38,28 +60,32 @@ interface DashboardContextValue {
   closeForm6Modal: () => void;
   toastMessage: string | null;
   showToast: (message: string) => void;
+  authSession: AdminAuthSession | null;
+  authHydrated: boolean;
   authProfile: AuthProfile;
+  profileLoading: boolean;
+  profileError: string | null;
+  refreshAdminProfile: () => Promise<void>;
+  voterStatusColors: VoterStatusColor[];
+  statusColorsLoading: boolean;
+  dashboardWards: WardRecord[];
+  dashboardWardsLoading: boolean;
+  dashboardWardsError: string | null;
+  refreshDashboardWards: () => void;
+  updateAuthProfile: (updates: Partial<Pick<AuthProfile, "displayName" | "roleLabel" | "email">>) => void;
+  logout: () => void;
 }
 
-const DEFAULT_PROFILE: AuthProfile = {
+const EMPTY_PROFILE: AuthProfile = {
   email: null,
-  displayName: "S. Deshmukh",
-  initials: "SD",
-  roleLabel: "ERO • Zone B",
+  displayName: "",
+  initials: "—",
+  roleLabel: "",
+  partyName: null,
 };
 
-function deriveProfileFromUser(
-  email: string | undefined,
-  metadata: Record<string, unknown> | undefined
-): AuthProfile {
-  const fullName =
-    typeof metadata?.full_name === "string" && metadata.full_name.trim()
-      ? metadata.full_name.trim()
-      : null;
-  const displayName =
-    fullName ?? (email ? email.split("@")[0] : DEFAULT_PROFILE.displayName);
-
-  const initials = displayName
+function computeInitials(name: string): string {
+  const initials = name
     .replace(/[^a-zA-Z\s]/g, " ")
     .split(/\s+/)
     .filter(Boolean)
@@ -67,14 +93,32 @@ function deriveProfileFromUser(
     .map((p) => p[0]?.toUpperCase() ?? "")
     .join("");
 
+  return initials || EMPTY_PROFILE.initials;
+}
+
+function profileFromSession(session: AdminAuthSession | null): AuthProfile {
+  if (!session?.admin) {
+    return EMPTY_PROFILE;
+  }
+
+  const displayName =
+    session.admin.name?.trim() || session.admin.email?.trim() || "";
+  const role = session.admin.role?.trim() || "";
+  const partyName =
+    session.admin.partyName?.trim() ||
+    session.admin.party_name?.trim() ||
+    session.admin.party?.trim() ||
+    null;
+
+  const roleLabel =
+    role && partyName ? `${role} • ${partyName}` : role || partyName || "";
+
   return {
-    email: email ?? null,
+    email: session.admin.email ?? null,
     displayName,
-    initials: initials || DEFAULT_PROFILE.initials,
-    roleLabel:
-      typeof metadata?.role === "string" && metadata.role.trim()
-        ? metadata.role.trim()
-        : DEFAULT_PROFILE.roleLabel,
+    initials: displayName ? computeInitials(displayName) : EMPTY_PROFILE.initials,
+    roleLabel,
+    partyName,
   };
 }
 
@@ -87,46 +131,237 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
   const [extraPendingRevisions, setExtraPendingRevisions] = useState(0);
   const [isForm6Open, setIsForm6Open] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [authProfile, setAuthProfile] = useState<AuthProfile>(DEFAULT_PROFILE);
+  const [authSession, setAuthSession] = useState<AdminAuthSession | null>(null);
+  const [authHydrated, setAuthHydrated] = useState(false);
+  const [authProfile, setAuthProfile] = useState<AuthProfile>(EMPTY_PROFILE);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [voterStatusColors, setVoterStatusColors] = useState<
+    VoterStatusColor[]
+  >([]);
+  const [statusColorsLoading, setStatusColorsLoading] = useState(false);
+  const [dashboardWards, setDashboardWards] = useState<WardRecord[]>([]);
+  const [dashboardWardsLoading, setDashboardWardsLoading] = useState(true);
+  const [dashboardWardsError, setDashboardWardsError] = useState<string | null>(
+    null
+  );
+  const [dashboardWardsTick, setDashboardWardsTick] = useState(0);
+  const lastFetchedTokenRef = useRef<string | null>(null);
+
+  const logout = useCallback(() => {
+    lastFetchedTokenRef.current = null;
+    clearAuthSession();
+    setAuthSession(null);
+    setAuthProfile(EMPTY_PROFILE);
+    setProfileLoading(false);
+    setProfileError(null);
+    setDashboardWards([]);
+    setDashboardWardsError(null);
+  }, []);
+
+  const refreshAdminProfile = useCallback(async () => {
+    const currentSession = getStoredAuthSession();
+    if (!currentSession?.token) {
+      logout();
+      return;
+    }
+
+    setProfileLoading(true);
+    setProfileError(null);
+
+    try {
+      const admin = await getCurrentAdminProfile();
+      const latestSession = getStoredAuthSession();
+      if (latestSession?.token === currentSession.token) {
+        const updatedSession: AdminAuthSession = {
+          ...latestSession,
+          admin,
+        };
+        saveAuthSession(updatedSession);
+        setAuthSession(updatedSession);
+        setAuthProfile(profileFromSession(updatedSession));
+      }
+    } catch (err) {
+      const { message, isUnauthorized } = parseAdminProfileError(err);
+      setProfileError(message);
+      if (isUnauthorized) {
+        logout();
+      }
+    } finally {
+      setProfileLoading(false);
+    }
+  }, [logout]);
 
   useEffect(() => {
-    const supabase = createClient();
+    let active = true;
 
-    supabase.auth.getUser().then(({ data }) => {
-      if (data.user) {
-        setAuthProfile(
-          deriveProfileFromUser(
-            data.user.email,
-            data.user.user_metadata as Record<string, unknown> | undefined
-          )
-        );
-      }
-    });
+    const syncSession = () => {
+      if (!active) return;
+      const stored = getStoredAuthSession();
+      setAuthSession(stored);
+      setAuthProfile(profileFromSession(stored));
+      setAuthHydrated(true);
+    };
 
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session?.user) {
-        setAuthProfile(
-          deriveProfileFromUser(
-            session.user.email,
-            session.user.user_metadata as Record<string, unknown> | undefined
-          )
-        );
-      } else {
-        setAuthProfile(DEFAULT_PROFILE);
-      }
-    });
+    Promise.resolve().then(syncSession);
+    const unsubscribe = subscribeAuthSession(syncSession);
 
     return () => {
-      subscription.unsubscribe();
+      active = false;
+      unsubscribe();
     };
   }, []);
 
+  useEffect(() => {
+    if (!authHydrated) {
+      return;
+    }
+
+    const token = authSession?.token ?? null;
+    if (!token) {
+      lastFetchedTokenRef.current = null;
+      return;
+    }
+
+    if (lastFetchedTokenRef.current === token) {
+      return;
+    }
+
+    let active = true;
+
+    const loadProfile = async () => {
+      await Promise.resolve();
+      if (!active) return;
+      lastFetchedTokenRef.current = token;
+      await refreshAdminProfile();
+    };
+
+    void loadProfile();
+
+    return () => {
+      active = false;
+    };
+  }, [authHydrated, authSession?.token, refreshAdminProfile]);
+
+  useEffect(() => {
+    if (!authHydrated || !authSession?.token) {
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+
+    const loadStatusColors = async () => {
+      await Promise.resolve();
+      if (!active) return;
+
+      setStatusColorsLoading(true);
+      try {
+        const list = await getVoterStatusColors(controller.signal);
+        if (!active) return;
+        setVoterStatusColors(list);
+      } catch {
+        // Keep existing state if status-colors fails or is cancelled.
+      } finally {
+        if (active) {
+          setStatusColorsLoading(false);
+        }
+      }
+    };
+
+    void loadStatusColors();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [authHydrated, authSession?.token]);
+
+  useEffect(() => {
+    if (!authHydrated || !authSession?.token) {
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+
+    const loadDashboardWards = async () => {
+      await Promise.resolve();
+      if (!active) return;
+
+      setDashboardWardsLoading(true);
+      setDashboardWardsError(null);
+
+      try {
+        const list = await getAdminDashboardWards({}, controller.signal);
+        if (!active) return;
+        setDashboardWards(list);
+      } catch (err) {
+        if (!active || axios.isCancel(err)) {
+          return;
+        }
+        const { message, isUnauthorized } = parseDashboardWardsError(err);
+        setDashboardWardsError(message);
+        setDashboardWards([]);
+        if (isUnauthorized) {
+          logout();
+        }
+      } finally {
+        if (active) {
+          setDashboardWardsLoading(false);
+        }
+      }
+    };
+
+    void loadDashboardWards();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [authHydrated, authSession?.token, dashboardWardsTick, logout]);
+
+  const refreshDashboardWards = useCallback(() => {
+    setDashboardWardsTick((t) => t + 1);
+  }, []);
+
+  const updateAuthProfile = (
+    updates: Partial<Pick<AuthProfile, "displayName" | "roleLabel" | "email">>
+  ) => {
+    setAuthProfile((prev) => {
+      const displayName = updates.displayName?.trim() || prev.displayName;
+      const roleLabel = updates.roleLabel?.trim() || prev.roleLabel;
+      const email = updates.email !== undefined ? updates.email : prev.email;
+
+      if (authSession) {
+        saveAuthSession({
+          ...authSession,
+          admin: {
+            ...authSession.admin,
+            name: displayName,
+            role: roleLabel,
+            email: email ?? authSession.admin.email,
+          },
+        });
+      }
+
+      return {
+        ...prev,
+        ...updates,
+        displayName,
+        roleLabel,
+        email,
+        initials: displayName
+          ? computeInitials(displayName)
+          : EMPTY_PROFILE.initials,
+      };
+    });
+  };
+
   const selectedWard = useMemo(() => {
     if (selectedWardId === "all") return null;
-    return PCMC_WARDS.find((w) => w.id === selectedWardId) ?? null;
-  }, [selectedWardId]);
+    return dashboardWards.find((w) => w.id === selectedWardId) ?? null;
+  }, [selectedWardId, dashboardWards]);
 
   const showToast = (message: string) => {
     setToastMessage(message);
@@ -136,8 +371,9 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
   };
 
   const addForm6Voter = (submission: Form6Submission): VoterRecord => {
+    const wardSource = dashboardWards.length > 0 ? dashboardWards : PCMC_WARDS;
     const ward =
-      PCMC_WARDS.find((w) => w.id === submission.wardId) ?? PCMC_WARDS[0];
+      wardSource.find((w) => w.id === submission.wardId) ?? wardSource[0];
     const randomSuffix = Math.floor(100000 + Math.random() * 899999);
     const newVoter: VoterRecord = {
       id: `v-${Date.now()}`,
@@ -209,7 +445,20 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
         closeForm6Modal: () => setIsForm6Open(false),
         toastMessage,
         showToast,
+        authSession,
+        authHydrated,
         authProfile,
+        profileLoading,
+        profileError,
+        refreshAdminProfile,
+        voterStatusColors,
+        statusColorsLoading,
+        dashboardWards,
+        dashboardWardsLoading,
+        dashboardWardsError,
+        refreshDashboardWards,
+        updateAuthProfile,
+        logout,
       }}
     >
       {children}

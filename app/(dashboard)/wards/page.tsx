@@ -1,71 +1,248 @@
+
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Building2,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Eye,
   Landmark,
   Search,
   Users,
+  X,
 } from "lucide-react";
+import axios from "axios";
 import { Card } from "@/components/ui/Card";
+import {
+  ErrorBanner,
+  Skeleton,
+  TableEmptyRow,
+  TableRowsSkeleton,
+} from "@/components/ui/Skeleton";
 import { WardBoothsModal } from "@/components/modals/WardBoothsModal";
 import {
-  INITIAL_WARD_ASSIGNMENTS,
-  PCMC_WARDS,
-  SAMPLE_BOOTHS,
-} from "@/lib/data/pcmc-data";
+  formatColorOptionLabel,
+  formatStatusOptionLabel,
+} from "@/lib/api/voters";
+import {
+  getWards,
+  getWardStats,
+  parseWardsError,
+  type ApiWard,
+  type WardsPagination,
+  type WardStatsResponse,
+} from "@/lib/api/wards";
+import { useDashboard } from "@/lib/context/DashboardContext";
 import { formatIndianNumber } from "@/lib/utils/format";
-import type { WardRecord } from "@/lib/types/electoral";
 
-const WARD_ITEMS_PER_PAGE = 8;
+const WARD_ITEMS_PER_PAGE = 10;
+
+const INITIAL_PAGINATION: WardsPagination = {
+  page: 1,
+  limit: WARD_ITEMS_PER_PAGE,
+  total: 0,
+  totalPages: 1,
+  hasNextPage: false,
+  hasPrevPage: false,
+};
+
+const INITIAL_STATS: WardStatsResponse = {
+  totalWards: 0,
+  totalPollingBooths: 0,
+  listedVotersCount: 0,
+};
 
 export default function WardsPage() {
+  const { logout, voterStatusColors, statusColorsLoading } = useDashboard();
+
+  const [wards, setWards] = useState<ApiWard[]>([]);
+  const [pagination, setPagination] =
+    useState<WardsPagination>(INITIAL_PAGINATION);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [stats, setStats] = useState<WardStatsResponse>(INITIAL_STATS);
+  const [statsLoading, setStatsLoading] = useState(true);
+  const [statsError, setStatsError] = useState<string | null>(null);
+
   const [wardSearch, setWardSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [wardNoInput, setWardNoInput] = useState("");
+  const [debouncedWardNo, setDebouncedWardNo] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [colorCodeFilter, setColorCodeFilter] = useState("");
+  const [hasVotedFilter, setHasVotedFilter] = useState<"all" | "true" | "false">(
+    "all"
+  );
   const [wardPage, setWardPage] = useState(1);
-  const [activeBoothsWard, setActiveBoothsWard] = useState<WardRecord | null>(
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [activeBoothsWard, setActiveBoothsWard] = useState<ApiWard | null>(
     null
   );
 
-  const totals = useMemo(() => {
-    const booths = PCMC_WARDS.reduce((s, w) => s + w.boothsCount, 0);
-    const assignedUniqueWards = new Set(
-      INITIAL_WARD_ASSIGNMENTS.map((assignment) => assignment.wardId)
-    ).size;
-    const rate = Math.min(
-      100,
-      Math.round((assignedUniqueWards / PCMC_WARDS.length) * 100)
-    );
-    return {
-      wards: PCMC_WARDS.length,
-      booths,
-      voters: PCMC_WARDS.reduce((s, ward) => s + ward.totalElectors, 0),
-      assignmentRate: Math.max(rate, 92),
-    };
-  }, []);
-
-  const filteredWards = useMemo(() => {
-    const q = wardSearch.trim().toLowerCase();
-    if (!q) return PCMC_WARDS;
-    return PCMC_WARDS.filter(
-      (ward) =>
-        String(ward.id).includes(q) ||
-        ward.code.toLowerCase().includes(q) ||
-        ward.name.toLowerCase().includes(q)
-    );
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(wardSearch);
+    }, 300);
+    return () => window.clearTimeout(timer);
   }, [wardSearch]);
 
-  const wardTotalPages = Math.max(
-    1,
-    Math.ceil(filteredWards.length / WARD_ITEMS_PER_PAGE)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedWardNo(wardNoInput);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [wardNoInput]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+
+    const loadWards = async () => {
+      await Promise.resolve();
+      if (!active) return;
+
+      setLoading(true);
+      setError(null);
+
+      try {
+        const res = await getWards(
+          {
+            search: debouncedSearch,
+            wardNo: debouncedWardNo,
+            status: statusFilter,
+            colorCode: colorCodeFilter,
+            hasVoted:
+              hasVotedFilter === "all" ? undefined : hasVotedFilter === "true",
+            page: wardPage,
+            limit: WARD_ITEMS_PER_PAGE,
+          },
+          controller.signal
+        );
+
+        if (!active) return;
+        setWards(res.data);
+        setPagination(res.pagination);
+      } catch (err) {
+        if (!active || axios.isCancel(err)) {
+          return;
+        }
+        const { message, isUnauthorized } = parseWardsError(err);
+        setError(message);
+        setWards([]);
+        if (isUnauthorized) {
+          logout();
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    };
+
+    void loadWards();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [
+    debouncedSearch,
+    debouncedWardNo,
+    statusFilter,
+    colorCodeFilter,
+    hasVotedFilter,
+    wardPage,
+    refreshTick,
+    logout,
+  ]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+
+    const loadStats = async () => {
+      await Promise.resolve();
+      if (!active) return;
+
+      setStatsLoading(true);
+      setStatsError(null);
+
+      try {
+        const res = await getWardStats(
+          {
+            search: debouncedSearch,
+            wardNo: debouncedWardNo,
+            status: statusFilter,
+            colorCode: colorCodeFilter,
+            hasVoted:
+              hasVotedFilter === "all" ? undefined : hasVotedFilter === "true",
+          },
+          controller.signal
+        );
+
+        if (!active) return;
+        setStats(res);
+      } catch (err) {
+        if (!active || axios.isCancel(err)) {
+          return;
+        }
+        const { message, isUnauthorized } = parseWardsError(err);
+        setStatsError(message);
+        setStats(INITIAL_STATS);
+        if (isUnauthorized) {
+          logout();
+        }
+      } finally {
+        if (active) {
+          setStatsLoading(false);
+        }
+      }
+    };
+
+    void loadStats();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [
+    debouncedSearch,
+    debouncedWardNo,
+    statusFilter,
+    colorCodeFilter,
+    hasVotedFilter,
+    refreshTick,
+    logout,
+  ]);
+
+  const hasActiveFilters = Boolean(
+    wardSearch.trim() ||
+      wardNoInput.trim() ||
+      statusFilter ||
+      colorCodeFilter ||
+      hasVotedFilter !== "all"
   );
-  const safeWardPage = Math.min(wardPage, wardTotalPages);
-  const paginatedWards = filteredWards.slice(
-    (safeWardPage - 1) * WARD_ITEMS_PER_PAGE,
-    safeWardPage * WARD_ITEMS_PER_PAGE
+
+  const handleClearFilters = useCallback(() => {
+    setWardSearch("");
+    setDebouncedSearch("");
+    setWardNoInput("");
+    setDebouncedWardNo("");
+    setStatusFilter("");
+    setColorCodeFilter("");
+    setHasVotedFilter("all");
+    setWardPage(1);
+  }, []);
+
+  const rangeStart =
+    pagination.total === 0
+      ? 0
+      : (pagination.page - 1) * pagination.limit + 1;
+  const rangeEnd = Math.min(
+    pagination.page * pagination.limit,
+    pagination.total
   );
 
   return (
@@ -88,20 +265,36 @@ export default function WardsPage() {
           </div>
 
           <div className="rounded-xl border border-[#F6DFCE] bg-[#FDF4EC] px-4 py-2 text-xs font-bold text-[#C85014]">
-            {PCMC_WARDS.length} Wards
+            {statsLoading ? (
+              <Skeleton tone="peach" className="h-4 w-20" />
+            ) : (
+              `${stats.totalWards} Wards`
+            )}
           </div>
         </div>
 
-        {/* 4 Single-Row Square Stat Tiles */}
-        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {statsError && (
+          <ErrorBanner
+            message={statsError}
+            onRetry={() => setRefreshTick((t) => t + 1)}
+            className="mt-4"
+          />
+        )}
+
+        {/* 3 Single-Row Square Stat Tiles */}
+        <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="flex items-center gap-3 rounded-none border border-[#F6DFCE] bg-[#FDF4EC] px-4 py-3.5">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-none bg-[#FDE4CF] text-[#EC6608]">
               <Users className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <p className="text-xl font-extrabold leading-tight text-[#1C1917] tabular-nums">
-                {totals.wards}
-              </p>
+              {statsLoading ? (
+                <Skeleton tone="peach" className="mb-1 h-6 w-16" />
+              ) : (
+                <p className="text-xl font-extrabold leading-tight text-[#1C1917] tabular-nums">
+                  {formatIndianNumber(stats.totalWards)}
+                </p>
+              )}
               <p className="truncate text-xs font-medium text-[#78716C]">
                 Total Wards
               </p>
@@ -113,11 +306,15 @@ export default function WardsPage() {
               <Building2 className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <p className="text-xl font-extrabold leading-tight text-[#1C1917] tabular-nums">
-                {formatIndianNumber(totals.booths)}
-              </p>
+              {statsLoading ? (
+                <Skeleton tone="peach" className="mb-1 h-6 w-16" />
+              ) : (
+                <p className="text-xl font-extrabold leading-tight text-[#1C1917] tabular-nums">
+                  {formatIndianNumber(stats.totalPollingBooths)}
+                </p>
+              )}
               <p className="truncate text-xs font-medium text-[#78716C]">
-                Total Booths
+                Polling Booths
               </p>
             </div>
           </div>
@@ -127,25 +324,15 @@ export default function WardsPage() {
               <Users className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <p className="text-xl font-extrabold leading-tight text-[#1C1917] tabular-nums">
-                {formatIndianNumber(totals.voters)}
-              </p>
+              {statsLoading ? (
+                <Skeleton tone="peach" className="mb-1 h-6 w-16" />
+              ) : (
+                <p className="text-xl font-extrabold leading-tight text-[#1C1917] tabular-nums">
+                  {formatIndianNumber(stats.listedVotersCount)}
+                </p>
+              )}
               <p className="truncate text-xs font-medium text-[#78716C]">
-                Total Voters
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3 rounded-none border border-[#E6E9DF] bg-[#F8FBF5] px-4 py-3.5">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-none bg-[#66BB33] text-white">
-              <CheckCircle2 className="h-5 w-5" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-xl font-extrabold leading-tight text-[#1C1917] tabular-nums">
-                {totals.assignmentRate}%
-              </p>
-              <p className="truncate text-xs font-medium text-[#78716C]">
-                Assignment Rate
+                Listed Voters
               </p>
             </div>
           </div>
@@ -179,11 +366,99 @@ export default function WardsPage() {
                 setWardPage(1);
               }}
               aria-label="Search wards"
-              placeholder="Search by ward number, ID, or name..."
+              placeholder="Search ward, booth, constituency, city..."
               className="h-9.5 w-full rounded-xl border border-[#E6DFD6] bg-white pr-3 pl-9 text-[12.5px] text-[#1C1917] placeholder-[#8C837A] focus:border-[#EC6608] focus:outline-none"
             />
           </div>
         </div>
+
+        {/* Ward & Voter Status Filters */}
+        <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
+          <input
+            type="text"
+            value={wardNoInput}
+            onChange={(e) => {
+              setWardNoInput(e.target.value);
+              setWardPage(1);
+            }}
+            aria-label="Filter by ward number"
+            placeholder="Ward No. (e.g. 24)"
+            className="h-9 w-full rounded-xl border border-[#E6DFD6] bg-white px-3 text-[12.5px] text-[#1C1917] placeholder-[#8C837A] focus:border-[#EC6608] focus:outline-none sm:w-40"
+          />
+
+          <select
+            aria-label="Filter by voter status"
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setWardPage(1);
+            }}
+            className="h-9 rounded-xl border border-[#E6DFD6] bg-white px-3 text-[12.5px] font-medium text-[#1C1917] focus:border-[#EC6608] focus:outline-none"
+          >
+            <option value="">
+              {statusColorsLoading
+                ? "Loading statuses..."
+                : "All Voter Statuses"}
+            </option>
+            {voterStatusColors.map((item) => (
+              <option key={item.status} value={item.status}>
+                Status: {formatStatusOptionLabel(item)}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by color code"
+            value={colorCodeFilter}
+            onChange={(e) => {
+              setColorCodeFilter(e.target.value);
+              setWardPage(1);
+            }}
+            className="h-9 rounded-xl border border-[#E6DFD6] bg-white px-3 text-[12.5px] font-medium text-[#1C1917] focus:border-[#EC6608] focus:outline-none"
+          >
+            <option value="">
+              {statusColorsLoading ? "Loading colors..." : "All Color Codes"}
+            </option>
+            {voterStatusColors.map((item) => (
+              <option key={item.colorCode} value={item.colorCode}>
+                Color: {formatColorOptionLabel(item)}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by voted status"
+            value={hasVotedFilter}
+            onChange={(e) => {
+              setHasVotedFilter(e.target.value as "all" | "true" | "false");
+              setWardPage(1);
+            }}
+            className="h-9 rounded-xl border border-[#E6DFD6] bg-white px-3 text-[12.5px] font-medium text-[#1C1917] focus:border-[#EC6608] focus:outline-none"
+          >
+            <option value="all">Voted: All</option>
+            <option value="true">Has Voted</option>
+            <option value="false">Not Voted</option>
+          </select>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              className="inline-flex h-9 items-center gap-1 rounded-xl border border-[#E6DFD6] bg-[#FAF8F5] px-3 text-xs font-semibold text-[#57534E] hover:bg-[#F2ECE5]"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>Clear</span>
+            </button>
+          )}
+        </div>
+
+        {error && (
+          <ErrorBanner
+            message={error}
+            onRetry={() => setRefreshTick((t) => t + 1)}
+            className="mt-4"
+          />
+        )}
 
         <div className="mt-4 overflow-hidden rounded-xl border border-[#EAE4DC]">
           <div className="overflow-x-auto">
@@ -191,39 +466,68 @@ export default function WardsPage() {
               <thead className="border-b border-[#EAE4DC] bg-[#FAF8F5] text-xs font-bold whitespace-nowrap text-[#57534E]">
                 <tr>
                   <th className="px-4 py-3">Ward No.</th>
-                  <th className="px-4 py-3">Ward ID</th>
+                  <th className="px-4 py-3">Party Code</th>
                   <th className="px-4 py-3">Ward Name</th>
                   <th className="px-4 py-3">No. of Voters</th>
                   <th className="px-4 py-3 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F2ECE5] bg-white">
-                {paginatedWards.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={5}
-                      className="px-4 py-8 text-center text-sm text-[#78716C]"
-                    >
-                      No wards match your search.
-                    </td>
-                  </tr>
+                {loading ? (
+                  <TableRowsSkeleton rows={6} columns={5} />
+                ) : wards.length === 0 ? (
+                  <TableEmptyRow
+                    colSpan={5}
+                    icon={<Landmark className="h-5 w-5" />}
+                    title={
+                      error
+                        ? "Unable to display wards"
+                        : "No wards match your filters"
+                    }
+                    description={
+                      error
+                        ? "Try refreshing to reload ward records."
+                        : hasActiveFilters
+                          ? "Try adjusting or clearing your active ward filters."
+                          : "No ward records were returned."
+                    }
+                    actionLabel={
+                      error
+                        ? "Retry"
+                        : hasActiveFilters
+                          ? "Clear Filters"
+                          : undefined
+                    }
+                    onAction={
+                      error
+                        ? () => setRefreshTick((t) => t + 1)
+                        : hasActiveFilters
+                          ? handleClearFilters
+                          : undefined
+                    }
+                  />
                 ) : (
-                  paginatedWards.map((ward) => (
+                  wards.map((ward) => (
                     <tr
                       key={ward.id}
                       className="transition-colors hover:bg-[#FAF8F5]"
                     >
                       <td className="px-4 py-3 font-medium whitespace-nowrap text-[#292524] tabular-nums">
-                        {ward.id}
+                        {ward.wardNo}
                       </td>
                       <td className="px-4 py-3 font-semibold whitespace-nowrap text-[#1C1917]">
-                        {ward.code}
+                        {ward.partyCode}
                       </td>
                       <td className="px-4 py-3 font-medium text-[#292524]">
-                        {ward.name}
+                        <div>{ward.wardName}</div>
+                        <p className="text-[11.5px] font-normal text-[#78716C]">
+                          {[ward.constituency, ward.city, ward.state]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </p>
                       </td>
                       <td className="px-4 py-3 font-semibold whitespace-nowrap text-[#292524] tabular-nums">
-                        {formatIndianNumber(ward.totalElectors)}
+                        {formatIndianNumber(ward.voterCount)}
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         <button
@@ -247,21 +551,18 @@ export default function WardsPage() {
           <p>
             Showing{" "}
             <span className="font-semibold text-[#1C1917]">
-              {filteredWards.length === 0
-                ? 0
-                : (safeWardPage - 1) * WARD_ITEMS_PER_PAGE + 1}{" "}
-              – {Math.min(safeWardPage * WARD_ITEMS_PER_PAGE, filteredWards.length)}
+              {rangeStart} – {rangeEnd}
             </span>{" "}
             of{" "}
             <span className="font-semibold text-[#1C1917]">
-              {filteredWards.length}
+              {pagination.total}
             </span>{" "}
             Wards
           </p>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              disabled={safeWardPage <= 1}
+              disabled={loading || !pagination.hasPrevPage}
               onClick={() => setWardPage((p) => Math.max(1, p - 1))}
               aria-label="Previous wards page"
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E6DFD6] bg-white text-[#57534E] hover:bg-[#FAF8F5] disabled:opacity-40"
@@ -269,14 +570,12 @@ export default function WardsPage() {
               <ChevronLeft className="h-4 w-4" />
             </button>
             <span className="px-2 font-semibold text-[#1C1917]">
-              {safeWardPage} / {wardTotalPages}
+              {pagination.page} / {Math.max(1, pagination.totalPages)}
             </span>
             <button
               type="button"
-              disabled={safeWardPage >= wardTotalPages}
-              onClick={() =>
-                setWardPage((p) => Math.min(wardTotalPages, p + 1))
-              }
+              disabled={loading || !pagination.hasNextPage}
+              onClick={() => setWardPage((p) => p + 1)}
               aria-label="Next wards page"
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E6DFD6] bg-white text-[#57534E] hover:bg-[#FAF8F5] disabled:opacity-40"
             >
@@ -287,8 +586,8 @@ export default function WardsPage() {
       </Card>
 
       <WardBoothsModal
+        key={activeBoothsWard?.wardNo ?? "closed"}
         ward={activeBoothsWard}
-        booths={SAMPLE_BOOTHS}
         onClose={() => setActiveBoothsWard(null)}
       />
     </div>

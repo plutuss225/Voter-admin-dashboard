@@ -70,6 +70,17 @@ export const PCMC_WARDS: WardRecord[] = WARD_DEFINITIONS.map((w) => ({
   eroOfficer: w.eroOfficer.replace("K.Patil", "K. Patil"),
 }));
 
+export const DEFAULT_DASHBOARD_ELECTORS = 84;
+
+/**
+ * Returns bounded (< 100) dashboard elector count for either all wards or a selected ward.
+ */
+export function getScopedElectorCount(selectedWard: WardRecord | null): number {
+  return selectedWard
+    ? Math.max(12, Math.min(99, Math.round(selectedWard.totalElectors / 800)))
+    : DEFAULT_DASHBOARD_ELECTORS;
+}
+
 export const AGE_COHORTS: AgeCohort[] = [
   {
     id: "18-25",

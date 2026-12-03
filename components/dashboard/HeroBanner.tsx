@@ -2,18 +2,22 @@
 
 import { Download } from "lucide-react";
 import { Card } from "@/components/ui/Card";
-import { PCMC_WARDS } from "@/lib/data/pcmc-data";
 import { downloadWardsCsv } from "@/lib/utils/format";
 import { useDashboard } from "@/lib/context/DashboardContext";
 
 export function HeroBanner() {
-  const { selectedWard, showToast } = useDashboard();
+  const { selectedWard, dashboardWards, showToast } = useDashboard();
 
   const handleExportCsv = () => {
-    const scopeWards = selectedWard ? [selectedWard] : PCMC_WARDS;
+    const scopeWards = selectedWard ? [selectedWard] : dashboardWards;
+    if (scopeWards.length === 0) {
+      showToast("No ward roll records available to export.");
+      return;
+    }
+
     const filename = selectedWard
-      ? `pcmc-${selectedWard.code.toLowerCase()}-roll-2024.csv`
-      : "pcmc-all-32-wards-roll-2024.csv";
+      ? `ward-${selectedWard.code.toLowerCase()}-roll.csv`
+      : `all-${scopeWards.length}-wards-roll.csv`;
     downloadWardsCsv(scopeWards, filename);
     showToast(`Exported ${scopeWards.length} ward roll record(s) to ${filename}`);
   };

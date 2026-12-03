@@ -1,15 +1,31 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
-import { CheckCircle2 } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { CheckCircle2, Menu } from "lucide-react";
 import { DashboardProvider, useDashboard } from "@/lib/context/DashboardContext";
 import { Sidebar } from "@/components/layout/Sidebar";
-import { Topbar } from "@/components/layout/Topbar";
 import { RegisterForm6Modal } from "@/components/modals/RegisterForm6Modal";
+import { DashboardShellSkeleton } from "@/components/ui/Skeleton";
 
 function ShellInner({ children }: { children: ReactNode }) {
+  const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { toastMessage } = useDashboard();
+  const { toastMessage, authSession, authHydrated } = useDashboard();
+
+  useEffect(() => {
+    if (authHydrated && !authSession?.token) {
+      router.replace("/login");
+    }
+  }, [authHydrated, authSession, router]);
+
+  if (!authHydrated) {
+    return <DashboardShellSkeleton />;
+  }
+
+  if (!authSession?.token) {
+    return null;
+  }
 
   return (
     <div className="flex min-h-screen bg-[#F7F4F0]">
@@ -19,7 +35,16 @@ function ShellInner({ children }: { children: ReactNode }) {
       />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-x-hidden">
-        <Topbar onOpenMobileSidebar={() => setMobileOpen(true)} />
+        <div className="px-3.5 pt-3.5 sm:px-6 sm:pt-5 lg:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            aria-label="Open navigation menu"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#E6E0D8] bg-white text-[#44403C] hover:bg-[#F7F4F0]"
+          >
+            <Menu className="h-4.5 w-4.5" />
+          </button>
+        </div>
         <main className="mx-auto w-full max-w-[1440px] flex-1 p-3.5 sm:p-6">
           {children}
         </main>

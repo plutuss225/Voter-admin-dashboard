@@ -2,9 +2,14 @@
 
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowRight, Eye, EyeOff, Loader2, Lock, Mail } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
+import { getLoginErrorMessage, loginAdmin } from "@/lib/api/auth";
+import {
+  getStoredAuthSession,
+  saveAuthSession,
+  subscribeAuthSession,
+} from "@/lib/auth/session";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -13,8 +18,19 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const redirectIfAuthenticated = () => {
+      const existing = getStoredAuthSession();
+      if (existing?.token) {
+        router.replace("/");
+      }
+    };
+
+    redirectIfAuthenticated();
+    return subscribeAuthSession(redirectIfAuthenticated);
+  }, [router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -24,53 +40,19 @@ export default function LoginPage() {
     }
 
     setError(null);
-    setInfoMessage(null);
     setIsSubmitting(true);
 
     try {
-      const supabase = createClient();
-      const { error: authError } = await supabase.auth.signInWithPassword({
+      const session = await loginAdmin({
         email: email.trim(),
         password,
       });
-
-      if (authError) {
-        setError(authError.message);
-        setIsSubmitting(false);
-        return;
-      }
-
-      router.push("/");
-      router.refresh();
-    } catch {
-      setError("Unable to reach authentication service. Please try again.");
+      saveAuthSession(session, { persistent: rememberMe });
+      router.replace("/");
+    } catch (err) {
+      setError(getLoginErrorMessage(err));
       setIsSubmitting(false);
     }
-  };
-
-  const handleForgotPassword = async () => {
-    setError(null);
-    if (!email.trim()) {
-      setInfoMessage(
-        "Enter your email address above first, then click Forgot password? to receive a reset link."
-      );
-      return;
-    }
-
-    const supabase = createClient();
-    const { error: resetError } = await supabase.auth.resetPasswordForEmail(
-      email.trim(),
-      {
-        redirectTo: `${window.location.origin}/login`,
-      }
-    );
-
-    if (resetError) {
-      setError(resetError.message);
-      return;
-    }
-
-    setInfoMessage(`Password reset email sent to ${email.trim()}.`);
   };
 
   return (
@@ -178,8 +160,8 @@ export default function LoginPage() {
                 </button>
               </div>
 
-              {/* Remember me & Forgot password */}
-              <div className="flex items-center justify-between gap-2 pt-0.5 text-xs">
+              {/* Remember me */}
+              <div className="flex items-center pt-0.5 text-xs">
                 <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-[#4B5563]">
                   <input
                     type="checkbox"
@@ -189,21 +171,7 @@ export default function LoginPage() {
                   />
                   <span>Remember me</span>
                 </label>
-
-                <button
-                  type="button"
-                  onClick={handleForgotPassword}
-                  className="font-semibold text-[#D9581A] hover:underline"
-                >
-                  Forgot password?
-                </button>
               </div>
-
-              {infoMessage && (
-                <p className="rounded-xl border border-[#F2D3BC] bg-[#FDF1E8] px-3 py-2 text-xs font-medium text-[#9A3B12]">
-                  {infoMessage}
-                </p>
-              )}
 
               {error && (
                 <p className="rounded-xl border border-[#F9CBD1] bg-[#FCE8EA] px-3 py-2 text-xs font-medium text-[#BE123C]">

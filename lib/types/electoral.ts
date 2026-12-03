@@ -2,6 +2,7 @@ export type WardZone = "Zone A" | "Zone B" | "Zone C" | "Zone D";
 
 export interface WardRecord {
   id: number;
+  wardNo?: string;
   code: string;
   name: string;
   zone: WardZone;

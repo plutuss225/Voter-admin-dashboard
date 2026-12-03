@@ -10,49 +10,31 @@ import {
   LayoutGrid,
   LogOut,
   Map,
-  Settings,
   UserCheck,
   UserCircle2,
   Users,
   X,
 } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
+import { useDashboard } from "@/lib/context/DashboardContext";
 import { cn } from "@/lib/utils/cn";
 
 interface NavItem {
   label: string;
   href: string;
   icon: typeof LayoutGrid;
-  badge?: string;
 }
 
 const CORE_NAV: NavItem[] = [
   { label: "Dashboard", href: "/", icon: LayoutGrid },
-  {
-    label: "Voter Records",
-    href: "/voters",
-    icon: Users,
-    badge: "18.4L",
-  },
-  {
-    label: "Ward Management",
-    href: "/wards",
-    icon: Map,
-    badge: "32",
-  },
-  {
-    label: "Booth Management",
-    href: "/booths",
-    icon: Building2,
-    badge: "1,894",
-  },
+  { label: "Voter Records", href: "/voters", icon: Users },
+  { label: "Ward Management", href: "/wards", icon: Map },
+  { label: "Booth Management", href: "/booths", icon: Building2 },
   { label: "Reports & Analytics", href: "/reports", icon: BarChart3 },
   { label: "Operator Management", href: "/operators", icon: UserCheck },
 ];
 
 const SYSTEM_NAV: NavItem[] = [
   { label: "Profile", href: "/profile", icon: UserCircle2 },
-  { label: "Settings", href: "/settings", icon: Settings },
 ];
 
 interface SidebarProps {
@@ -97,19 +79,15 @@ function WhiteCrestEmblem() {
 export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const { logout } = useDashboard();
   const [signingOut, setSigningOut] = useState(false);
 
-  const handleLogout = async () => {
+  const handleLogout = () => {
     setSigningOut(true);
-    try {
-      const supabase = createClient();
-      await supabase.auth.signOut();
-    } finally {
-      onCloseMobile();
-      router.push("/login");
-      router.refresh();
-      setSigningOut(false);
-    }
+    logout();
+    onCloseMobile();
+    router.replace("/login");
+    setSigningOut(false);
   };
 
   const renderLink = (item: NavItem) => {
@@ -141,19 +119,6 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
           />
           <span>{item.label}</span>
         </span>
-
-        {item.badge && (
-          <span
-            className={cn(
-              "rounded-md px-2 py-0.5 text-[11px] font-semibold tabular-nums",
-              isActive
-                ? "bg-[#FDF1E8] text-[#C85014]"
-                : "bg-white/20 text-white"
-            )}
-          >
-            {item.badge}
-          </span>
-        )}
       </Link>
     );
   };

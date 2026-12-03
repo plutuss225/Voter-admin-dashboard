@@ -1,21 +1,38 @@
 "use client";
 
-import { useEffect } from "react";
-import { Users, X } from "lucide-react";
-import { Badge } from "@/components/ui/Badge";
-import type { PollingBooth, VoterRecord } from "@/lib/types/electoral";
+import { useEffect, useState } from "react";
+import axios from "axios";
+import { Home, Loader2, MapPin, Users, X } from "lucide-react";
+import {
+  getBoothById,
+  parseBoothsError,
+  type ApiBooth,
+} from "@/lib/api/booths";
+import { getVoterStatusDisplay, parseVotersError } from "@/lib/api/voters";
+import { getWardVoters, type WardVoter } from "@/lib/api/wards";
+import { useDashboard } from "@/lib/context/DashboardContext";
+import { cn } from "@/lib/utils/cn";
+import { formatIndianNumber } from "@/lib/utils/format";
+import {
+  ErrorBanner,
+  Skeleton,
+  TableCardSkeleton,
+} from "@/components/ui/Skeleton";
 
 interface BoothVotersModalProps {
-  booth: PollingBooth | null;
-  voters: VoterRecord[];
+  booth: ApiBooth | null;
   onClose: () => void;
 }
 
-export function BoothVotersModal({
-  booth,
-  voters,
-  onClose,
-}: BoothVotersModalProps) {
+export function BoothVotersModal({ booth, onClose }: BoothVotersModalProps) {
+  const { voterStatusColors, logout } = useDashboard();
+  const [boothDetail, setBoothDetail] = useState<ApiBooth | null>(null);
+  const [boothLoading, setBoothLoading] = useState(false);
+  const [boothVoters, setBoothVoters] = useState<WardVoter[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+
   useEffect(() => {
     if (!booth) return;
     const handleKey = (event: KeyboardEvent) => {
@@ -25,9 +42,73 @@ export function BoothVotersModal({
     return () => window.removeEventListener("keydown", handleKey);
   }, [booth, onClose]);
 
+  useEffect(() => {
+    if (!booth?.id) return;
+
+    const controller = new AbortController();
+    let active = true;
+
+    const loadBoothAndVoters = async () => {
+      await Promise.resolve();
+      if (!active) return;
+
+      setBoothLoading(true);
+      setLoading(true);
+      setError(null);
+
+      try {
+        const freshBooth = await getBoothById(booth.id, controller.signal);
+        if (!active) return;
+        setBoothDetail(freshBooth);
+        setBoothLoading(false);
+
+        const wardVoters = await getWardVoters(
+          freshBooth.wardNo,
+          {},
+          controller.signal
+        );
+        if (!active) return;
+
+        const targetBoothName = freshBooth.name.trim().toLowerCase();
+        const matched = wardVoters.filter((voter) => {
+          const familyBooth = voter.family?.pollingBooth?.trim().toLowerCase();
+          return familyBooth === targetBoothName;
+        });
+
+        setBoothVoters(matched);
+      } catch (err) {
+        if (!active || axios.isCancel(err)) {
+          return;
+        }
+        const boothErr = parseBoothsError(err);
+        const voterErr = parseVotersError(err);
+        const message = boothErr.message || voterErr.message;
+        const isUnauthorized =
+          boothErr.isUnauthorized || voterErr.isUnauthorized;
+        setError(message);
+        if (isUnauthorized) {
+          logout();
+          onClose();
+        }
+      } finally {
+        if (active) {
+          setBoothLoading(false);
+          setLoading(false);
+        }
+      }
+    };
+
+    void loadBoothAndVoters();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [booth?.id, refreshTick, logout, onClose]);
+
   if (!booth) return null;
 
-  const boothVoters = voters.filter((voter) => voter.boothNo === booth.boothNo);
+  const displayBooth = boothDetail ?? booth;
 
   return (
     <div
@@ -43,18 +124,28 @@ export function BoothVotersModal({
       >
         <div className="flex items-start justify-between gap-3 border-b border-[#EFEAE3] bg-gradient-to-r from-[#FFFDFB] via-[#FEF7F0] to-[#FCEFE4] px-5 py-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#D9581A] text-white">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#D9581A] text-white">
               <Users className="h-5 w-5" />
             </div>
             <div>
-              <h2
-                id="booth-voters-title"
-                className="text-base font-extrabold text-[#1C1917]"
-              >
-                Voters at {booth.boothNo}
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2
+                  id="booth-voters-title"
+                  className="text-base font-extrabold text-[#1C1917]"
+                >
+                  Voters at {displayBooth.boothCode} (Booth{" "}
+                  {displayBooth.boothNumber})
+                </h2>
+                {boothLoading && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#78716C]">
+                    <Loader2 className="h-3 w-3 animate-spin text-[#EC6608]" />
+                    <span>Syncing...</span>
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-[#78716C]">
-                {booth.name} · Ward {booth.wardId} — {booth.wardName}
+                {displayBooth.name} · Ward {displayBooth.wardNo} —{" "}
+                {displayBooth.wardName}
               </p>
             </div>
           </div>
@@ -68,15 +159,72 @@ export function BoothVotersModal({
           </button>
         </div>
 
-        <div className="p-5">
-          <div className="mb-4 flex items-center justify-between gap-2">
-            <p className="text-sm font-bold text-[#1C1917]">Voter list</p>
-            <p className="text-xs text-[#78716C]">
-              {boothVoters.length} voter records
-            </p>
+        <div className="space-y-4 p-5">
+          {/* Booth Metadata */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="flex items-center gap-3 rounded-xl border border-[#F6DFCE] bg-[#FDF4EC] px-4 py-3">
+              <Home className="h-4.5 w-4.5 text-[#D9581A]" />
+              <div>
+                <p className="text-base font-extrabold text-[#1C1917] tabular-nums">
+                  {formatIndianNumber(displayBooth.familyCount)}
+                </p>
+                <p className="text-xs font-medium text-[#78716C]">Families</p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 rounded-xl border border-[#F6DFCE] bg-[#FDF4EC] px-4 py-3">
+              <Users className="h-4.5 w-4.5 text-[#D9581A]" />
+              <div>
+                <p className="text-base font-extrabold text-[#1C1917] tabular-nums">
+                  {formatIndianNumber(displayBooth.voterCount)}
+                </p>
+                <p className="text-xs font-medium text-[#78716C]">
+                  Assigned Voters
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 rounded-xl border border-[#EAE4DC] bg-[#FAF8F5] px-4 py-3">
+              <MapPin className="h-4.5 w-4.5 shrink-0 text-[#D9581A]" />
+              <div className="min-w-0">
+                <p className="truncate text-xs font-bold text-[#1C1917]">
+                  {displayBooth.address || "—"}
+                </p>
+                <p className="truncate text-[11px] text-[#78716C]">
+                  {[displayBooth.city, displayBooth.state]
+                    .filter(Boolean)
+                    .join(", ")}
+                  {displayBooth.pincode ? ` - ${displayBooth.pincode}` : ""}
+                </p>
+              </div>
+            </div>
           </div>
 
-          {boothVoters.length === 0 ? (
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm font-bold text-[#1C1917]">Voter list</p>
+            <div className="text-xs text-[#78716C]">
+              {loading ? (
+                <Skeleton className="h-3.5 w-24" />
+              ) : (
+                `${boothVoters.length} voter records`
+              )}
+            </div>
+          </div>
+
+          {error && (
+            <ErrorBanner
+              message={error}
+              onRetry={() => setRefreshTick((t) => t + 1)}
+            />
+          )}
+
+          {loading ? (
+            <TableCardSkeleton
+              rows={4}
+              columns={5}
+              minWidthClassName="min-w-[640px]"
+            />
+          ) : boothVoters.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[#E6DFD6] bg-[#FAF8F5] px-4 py-8 text-center">
               <Users className="mx-auto h-8 w-8 text-[#C8B8A8]" />
               <p className="mt-2 text-sm font-semibold text-[#57534E]">
@@ -93,39 +241,62 @@ export function BoothVotersModal({
                       <th className="px-4 py-3">Voter Name</th>
                       <th className="px-4 py-3">Age / Gender</th>
                       <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3 text-right">Voted</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#F2ECE5] bg-white">
-                    {boothVoters.map((voter) => (
-                      <tr key={voter.id}>
-                        <td className="px-4 py-3 font-mono text-xs font-semibold whitespace-nowrap text-[#C85014]">
-                          {voter.epicNo}
-                        </td>
-                        <td className="px-4 py-3 font-semibold text-[#1C1917]">
-                          {voter.fullName}
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-[#57534E]">
-                          {voter.age} / {voter.gender}
-                        </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          <Badge
-                            tone={
-                              voter.isDeceased
-                                ? "rose"
-                                : voter.status === "Verified"
-                                  ? "green"
-                                  : voter.status === "Form-8 Revision"
-                                    ? "orange"
-                                    : "amber"
-                            }
-                          >
-                            {voter.isDeceased
-                              ? "Deceased"
-                              : voter.status}
-                          </Badge>
-                        </td>
-                      </tr>
-                    ))}
+                    {boothVoters.map((voter) => {
+                      const { label, badgeClass, dotClass } =
+                        getVoterStatusDisplay(
+                          voter.status,
+                          voter.colorCode,
+                          voterStatusColors
+                        );
+
+                      return (
+                        <tr key={voter.id}>
+                          <td className="px-4 py-3 font-mono text-xs font-semibold whitespace-nowrap text-[#C85014]">
+                            {voter.epicNumber}
+                          </td>
+                          <td className="px-4 py-3 font-semibold text-[#1C1917]">
+                            <div>{voter.fullName}</div>
+                            {voter.family?.familyCode && (
+                              <p className="text-[11px] font-normal text-[#78716C]">
+                                {voter.family.familyCode} · House{" "}
+                                {voter.family.houseNo}
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap text-[#57534E]">
+                            {voter.age} / {voter.gender}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <span
+                              className={cn(
+                                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11.5px] font-semibold",
+                                badgeClass
+                              )}
+                            >
+                              <span
+                                className={cn("h-2 w-2 rounded-full", dotClass)}
+                              />
+                              {label}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            <span
+                              className={
+                                voter.hasVoted
+                                  ? "inline-flex items-center rounded-full bg-[#E6F7ED] px-2.5 py-0.5 text-[11px] font-bold text-[#15803D]"
+                                  : "inline-flex items-center rounded-full bg-[#F5F5F4] px-2.5 py-0.5 text-[11px] font-semibold text-[#78716C]"
+                              }
+                            >
+                              {voter.hasVoted ? "Voted" : "Pending"}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

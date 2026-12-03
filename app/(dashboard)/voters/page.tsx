@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
+import axios from "axios";
 import {
-  AlertTriangle,
   ChevronLeft,
   ChevronRight,
   Eye,
@@ -11,108 +11,178 @@ import {
   Users,
 } from "lucide-react";
 import { Card } from "@/components/ui/Card";
+import {
+  ErrorBanner,
+  TableEmptyRow,
+  TableRowsSkeleton,
+} from "@/components/ui/Skeleton";
 import { VoterDetailsModal } from "@/components/modals/VoterDetailsModal";
-import { PCMC_WARDS } from "@/lib/data/pcmc-data";
-import { formatIndianNumber } from "@/lib/utils/format";
+import {
+  formatColorOptionLabel,
+  formatStatusOptionLabel,
+  getVoters,
+  getVoterStatusDisplay,
+  parseVotersError,
+} from "@/lib/api/voters";
+import {
+  getWards,
+  type ApiWard,
+  type WardsPagination,
+  type WardVoter,
+} from "@/lib/api/wards";
 import { useDashboard } from "@/lib/context/DashboardContext";
-import type { VoterCategory, VoterRecord } from "@/lib/types/electoral";
 import { cn } from "@/lib/utils/cn";
+import { formatIndianNumber } from "@/lib/utils/format";
 
-const PAGE_SIZE = 6;
+const PAGE_SIZE = 10;
 
-const CATEGORY_STYLE: Record<
-  VoterCategory,
-  { bg: string; text: string; dot: string; short: string }
-> = {
-  Loyal: {
-    bg: "bg-[#E6F7ED]",
-    text: "text-[#15803D]",
-    dot: "bg-[#16A34A]",
-    short: "Loyal (Green)",
-  },
-  Opposition: {
-    bg: "bg-[#FCE8EA]",
-    text: "text-[#DC2626]",
-    dot: "bg-[#E63928]",
-    short: "Opposition (Red)",
-  },
-  Neutral: {
-    bg: "bg-[#FEF3DC]",
-    text: "text-[#B45309]",
-    dot: "bg-[#F5C018]",
-    short: "Neutral (Yellow)",
-  },
-  Others: {
-    bg: "bg-[#F3F4F6] border border-[#D1D5DB]",
-    text: "text-[#374151]",
-    dot: "bg-white border border-[#9CA3AF]",
-    short: "Others (White)",
-  },
+const INITIAL_PAGINATION: WardsPagination = {
+  page: 1,
+  limit: PAGE_SIZE,
+  total: 0,
+  totalPages: 1,
+  hasNextPage: false,
+  hasPrevPage: false,
 };
 
 export default function VotersPage() {
   const {
-    voters,
     searchQuery,
     setSearchQuery,
-    selectedWardId,
-    setSelectedWardId,
-    selectedWard,
-    toggleVoterDeceased,
+    voterStatusColors,
+    statusColorsLoading,
+    logout,
   } = useDashboard();
 
-  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [voters, setVoters] = useState<WardVoter[]>([]);
+  const [pagination, setPagination] =
+    useState<WardsPagination>(INITIAL_PAGINATION);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [wardOptions, setWardOptions] = useState<ApiWard[]>([]);
+  const [debouncedSearch, setDebouncedSearch] = useState(searchQuery);
+  const [wardNoFilter, setWardNoFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [colorCodeFilter, setColorCodeFilter] = useState("");
+  const [hasVotedFilter, setHasVotedFilter] = useState<"all" | "true" | "false">(
+    "all"
+  );
   const [page, setPage] = useState(1);
-  const [activeVoterId, setActiveVoterId] = useState<string | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [activeVoter, setActiveVoter] = useState<WardVoter | null>(null);
 
-  const activeVoter: VoterRecord | null = useMemo(
-    () => voters.find((v) => v.id === activeVoterId) ?? null,
-    [voters, activeVoterId]
-  );
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
-  const scopeElectors = useMemo(
-    () =>
-      selectedWard
-        ? selectedWard.totalElectors
-        : PCMC_WARDS.reduce((s, w) => s + w.totalElectors, 0),
-    [selectedWard]
-  );
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
 
-  const filteredVoters = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return voters.filter((voter) => {
-      if (selectedWardId !== "all" && voter.wardId !== selectedWardId) {
-        return false;
+    const loadWardOptions = async () => {
+      try {
+        const res = await getWards({ limit: 100 }, controller.signal);
+        if (!active) return;
+        setWardOptions(res.data);
+      } catch {
+        // Ignore ward dropdown errors if cancelled or handled elsewhere.
       }
-      if (statusFilter === "Deceased") {
-        if (!voter.isDeceased) return false;
-      } else if (statusFilter !== "all") {
-        if (voter.voterCategory !== statusFilter) return false;
+    };
+
+    void loadWardOptions();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+
+    const loadVoters = async () => {
+      await Promise.resolve();
+      if (!active) return;
+
+      setLoading(true);
+      setError(null);
+
+      try {
+        const res = await getVoters(
+          {
+            search: debouncedSearch,
+            wardNo: wardNoFilter,
+            status: statusFilter,
+            colorCode: colorCodeFilter,
+            hasVoted:
+              hasVotedFilter === "all" ? undefined : hasVotedFilter === "true",
+            page,
+            limit: PAGE_SIZE,
+          },
+          controller.signal
+        );
+
+        if (!active) return;
+        setVoters(res.data);
+        setPagination(res.pagination);
+      } catch (err) {
+        if (!active || axios.isCancel(err)) {
+          return;
+        }
+        const { message, isUnauthorized } = parseVotersError(err);
+        setError(message);
+        setVoters([]);
+        if (isUnauthorized) {
+          logout();
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
       }
+    };
 
-      if (!q) return true;
-      return (
-        voter.epicNo.toLowerCase().includes(q) ||
-        voter.fullName.toLowerCase().includes(q) ||
-        voter.wardName.toLowerCase().includes(q) ||
-        voter.boothNo.toLowerCase().includes(q)
-      );
-    });
-  }, [voters, searchQuery, selectedWardId, statusFilter]);
+    void loadVoters();
 
-  const totalPages = Math.max(1, Math.ceil(filteredVoters.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const paginatedVoters = filteredVoters.slice(
-    (safePage - 1) * PAGE_SIZE,
-    safePage * PAGE_SIZE
-  );
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [
+    debouncedSearch,
+    wardNoFilter,
+    statusFilter,
+    colorCodeFilter,
+    hasVotedFilter,
+    page,
+    refreshTick,
+    logout,
+  ]);
 
   const resetFilters = () => {
     setSearchQuery("");
-    setSelectedWardId("all");
-    setStatusFilter("all");
+    setDebouncedSearch("");
+    setWardNoFilter("");
+    setStatusFilter("");
+    setColorCodeFilter("");
+    setHasVotedFilter("all");
     setPage(1);
   };
+
+  const totalPages = Math.max(1, pagination.totalPages);
+  const rangeStart =
+    pagination.total === 0
+      ? 0
+      : (pagination.page - 1) * pagination.limit + 1;
+  const rangeEnd = Math.min(
+    pagination.page * pagination.limit,
+    pagination.total
+  );
 
   return (
     <div className="space-y-6">
@@ -128,15 +198,15 @@ export default function VotersPage() {
                 Voter Records Registry
               </h1>
               <p className="mt-0.5 text-[13px] text-[#78716C]">
-                Search verified EPIC records, Form-6 enrolments, and BLO audit
-                queues across Pimpri-Chinchwad.
+                Search EPIC records, family assignments, and voter status across
+                your constituency.
               </p>
             </div>
           </div>
         </div>
 
         {/* Search & Filters */}
-        <div className="mt-5 flex flex-col gap-3 lg:flex-row lg:items-center">
+        <div className="mt-5 flex flex-col gap-3">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute top-3 left-3.5 h-4 w-4 text-[#9CA3AF]" />
             <input
@@ -146,27 +216,25 @@ export default function VotersPage() {
                 setSearchQuery(e.target.value);
                 setPage(1);
               }}
-              placeholder="Search by EPIC No., Elector Name, Ward, or Booth..."
+              placeholder="Search by EPIC No., Elector Name, Family, Ward, or Booth..."
               className="h-10 w-full rounded-xl border border-[#E6DFD6] bg-white pr-3 pl-10 text-[13px] text-[#1C1917] placeholder-[#8C837A] focus:border-[#D9581A] focus:outline-none"
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 lg:flex lg:items-center">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center">
             <select
               aria-label="Filter voters by ward"
-              value={selectedWardId}
+              value={wardNoFilter}
               onChange={(e) => {
-                setSelectedWardId(
-                  e.target.value === "all" ? "all" : Number(e.target.value)
-                );
+                setWardNoFilter(e.target.value);
                 setPage(1);
               }}
               className="h-10 rounded-xl border border-[#E6DFD6] bg-white px-3 text-[13px] font-medium text-[#292524] focus:border-[#D9581A] focus:outline-none"
             >
-              <option value="all">All Wards (32)</option>
-              {PCMC_WARDS.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.code} - {w.name}
+              <option value="">All Wards</option>
+              {wardOptions.map((w) => (
+                <option key={w.id} value={w.wardNo}>
+                  Ward {w.wardNo} - {w.wardName}
                 </option>
               ))}
             </select>
@@ -180,12 +248,47 @@ export default function VotersPage() {
               }}
               className="h-10 rounded-xl border border-[#E6DFD6] bg-white px-3 text-[13px] font-medium text-[#292524] focus:border-[#D9581A] focus:outline-none"
             >
-              <option value="all">All Status</option>
-              <option value="Loyal">Loyal (Green)</option>
-              <option value="Opposition">Opposition (Red)</option>
-              <option value="Neutral">Neutral (Yellow)</option>
-              <option value="Others">Others (White)</option>
-              <option value="Deceased">Deceased (Dead on Roll)</option>
+              <option value="">
+                {statusColorsLoading ? "Loading statuses..." : "All Status"}
+              </option>
+              {voterStatusColors.map((item) => (
+                <option key={item.status} value={item.status}>
+                  {formatStatusOptionLabel(item)}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter voters by color code"
+              value={colorCodeFilter}
+              onChange={(e) => {
+                setColorCodeFilter(e.target.value);
+                setPage(1);
+              }}
+              className="h-10 rounded-xl border border-[#E6DFD6] bg-white px-3 text-[13px] font-medium text-[#292524] focus:border-[#D9581A] focus:outline-none"
+            >
+              <option value="">
+                {statusColorsLoading ? "Loading colors..." : "All Colors"}
+              </option>
+              {voterStatusColors.map((item) => (
+                <option key={item.colorCode} value={item.colorCode}>
+                  {formatColorOptionLabel(item)}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter voters by voted status"
+              value={hasVotedFilter}
+              onChange={(e) => {
+                setHasVotedFilter(e.target.value as "all" | "true" | "false");
+                setPage(1);
+              }}
+              className="h-10 rounded-xl border border-[#E6DFD6] bg-white px-3 text-[13px] font-medium text-[#292524] focus:border-[#D9581A] focus:outline-none"
+            >
+              <option value="all">Voted: All</option>
+              <option value="true">Has Voted</option>
+              <option value="false">Not Voted</option>
             </select>
 
             <button
@@ -198,6 +301,14 @@ export default function VotersPage() {
             </button>
           </div>
         </div>
+
+        {error && (
+          <ErrorBanner
+            message={error}
+            onRetry={() => setRefreshTick((t) => t + 1)}
+            className="mt-4"
+          />
+        )}
 
         {/* Table */}
         <div className="mt-4 overflow-hidden rounded-xl border border-[#EAE4DC]">
@@ -215,90 +326,107 @@ export default function VotersPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F2ECE5] bg-white">
-                {paginatedVoters.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={7}
-                      className="px-4 py-8 text-center text-sm text-[#78716C]"
-                    >
-                      No matching voter records in the active filter.
-                    </td>
-                  </tr>
+                {loading ? (
+                  <TableRowsSkeleton rows={6} columns={7} />
+                ) : voters.length === 0 ? (
+                  <TableEmptyRow
+                    colSpan={7}
+                    icon={<Users className="h-5 w-5" />}
+                    title={
+                      error
+                        ? "Unable to display voters"
+                        : "No matching voter records"
+                    }
+                    description={
+                      error
+                        ? "Retry loading the voter registry."
+                        : "No electors match the current search or filter criteria."
+                    }
+                    actionLabel={error ? "Retry" : "Reset Filters"}
+                    onAction={
+                      error ? () => setRefreshTick((t) => t + 1) : resetFilters
+                    }
+                  />
                 ) : (
-                  paginatedVoters.map((voter, idx) => {
-                    const srNo = (safePage - 1) * PAGE_SIZE + idx + 1;
-                    const cat =
-                      CATEGORY_STYLE[voter.voterCategory] ??
-                      CATEGORY_STYLE.Neutral;
+                  voters.map((voter, idx) => {
+                    const srNo =
+                      (pagination.page - 1) * pagination.limit + idx + 1;
+                    const { label, badgeClass, dotClass } =
+                      getVoterStatusDisplay(
+                        voter.status,
+                        voter.colorCode,
+                        voterStatusColors
+                      );
 
                     return (
                       <tr
                         key={voter.id}
-                        className={cn(
-                          "transition-colors hover:bg-[#FAF8F5]",
-                          voter.isDeceased && "bg-[#FFF8F8]"
-                        )}
+                        className="transition-colors hover:bg-[#FAF8F5]"
                       >
                         <td className="px-4 py-3 align-middle font-medium whitespace-nowrap text-[#57534E] tabular-nums">
                           {srNo}
                         </td>
                         <td className="px-4 py-3 align-middle font-mono text-xs font-bold whitespace-nowrap text-[#C85014]">
-                          {voter.epicNo}
+                          <div>{voter.epicNumber}</div>
+                          <p className="font-sans text-[11px] font-normal text-[#78716C]">
+                            Part {voter.partNumber} &bull; #{voter.serialNumber}
+                          </p>
                         </td>
                         <td className="px-4 py-3 align-middle whitespace-nowrap">
                           <div className="flex items-center gap-2">
                             <p className="font-semibold text-[#1C1917]">
                               {voter.fullName}
                             </p>
-                            {voter.isDeceased && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-[#FCE8EA] px-2 py-0.5 text-[10.5px] font-bold text-[#BE123C]">
-                                <AlertTriangle className="h-3 w-3" />
-                                Deceased
+                            {voter.hasVoted && (
+                              <span className="inline-flex items-center rounded-full bg-[#E6F7ED] px-2 py-0.5 text-[10.5px] font-bold text-[#15803D]">
+                                Voted
                               </span>
                             )}
                           </div>
                           <p className="text-[11.5px] text-[#78716C]">
-                            C/O {voter.relativeName} &bull; {voter.age} yrs (
-                            {voter.gender})
+                            {voter.relationType}: {voter.relativeName} &bull;{" "}
+                            {voter.age} yrs ({voter.gender})
                           </p>
                         </td>
                         <td className="px-4 py-3 align-middle whitespace-nowrap text-[#44403C]">
-                          W-{String(voter.wardId).padStart(2, "0")} &bull;{" "}
-                          {voter.wardName}
+                          <div>
+                            Ward {voter.wardNo || voter.family?.wardNo || "—"}
+                          </div>
+                          {voter.family?.constituency && (
+                            <p className="text-[11.5px] text-[#78716C]">
+                              {voter.family.constituency}
+                            </p>
+                          )}
                         </td>
-                        <td className="px-4 py-3 align-middle whitespace-nowrap">
+                        <td className="px-4 py-3 align-middle">
                           <p className="font-semibold text-[#1C1917]">
-                            {voter.boothNo}
+                            {voter.family?.familyCode ||
+                              `Family #${voter.familyId}`}
+                            {voter.family?.houseNo
+                              ? ` • ${voter.family.houseNo}`
+                              : ""}
                           </p>
                           <p className="text-[11.5px] text-[#78716C]">
-                            {voter.boothName}
+                            {voter.family?.pollingBooth || "—"}
                           </p>
                         </td>
                         <td className="px-4 py-3 align-middle whitespace-nowrap">
-                          {voter.isDeceased ? (
-                            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FCE8EA] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#BE123C]">
-                              <span className="h-2 w-2 rounded-full bg-[#BE123C]" />
-                              Deceased (Dead)
-                            </span>
-                          ) : (
+                          <span
+                            className={cn(
+                              "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11.5px] font-semibold",
+                              badgeClass
+                            )}
+                          >
                             <span
-                              className={cn(
-                                "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold",
-                                cat.bg,
-                                cat.text
-                              )}
-                            >
-                              <span
-                                className={cn("h-2 w-2 rounded-full", cat.dot)}
-                              />
-                              {cat.short}
-                            </span>
-                          )}
+                              className={cn("h-2 w-2 rounded-full", dotClass)}
+                            />
+                            {label}
+                          </span>
                         </td>
                         <td className="px-4 py-3 text-right align-middle whitespace-nowrap">
                           <button
                             type="button"
-                            onClick={() => setActiveVoterId(voter.id)}
+                            onClick={() => setActiveVoter(voter)}
                             className="inline-flex items-center gap-1.5 rounded-lg border border-[#F0CEB3] bg-[#FDF4EC] px-3 py-1 text-xs font-semibold whitespace-nowrap text-[#C85014] transition-colors hover:bg-[#FDE4CF]"
                           >
                             <Eye className="h-3.5 w-3.5" />
@@ -319,50 +447,32 @@ export default function VotersPage() {
           <p>
             Showing{" "}
             <span className="font-semibold text-[#1C1917]">
-              {filteredVoters.length === 0
-                ? 0
-                : (safePage - 1) * PAGE_SIZE + 1}{" "}
-              – {Math.min(safePage * PAGE_SIZE, filteredVoters.length)}
+              {rangeStart} – {rangeEnd}
             </span>{" "}
             of{" "}
             <span className="font-semibold text-[#1C1917]">
-              {filteredVoters.length}
+              {formatIndianNumber(pagination.total)}
             </span>{" "}
-            Registry Records ({formatIndianNumber(scopeElectors)} in selected
-            scope)
+            Registry Records
           </p>
 
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              disabled={safePage <= 1}
+              disabled={loading || !pagination.hasPrevPage}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               aria-label="Previous voters page"
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E6DFD6] bg-white text-[#57534E] hover:bg-[#FAF8F5] disabled:opacity-40"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map(
-              (pageNum) => (
-                <button
-                  key={pageNum}
-                  type="button"
-                  onClick={() => setPage(pageNum)}
-                  className={cn(
-                    "inline-flex h-8 min-w-8 items-center justify-center rounded-lg px-2 text-xs font-bold transition-colors",
-                    safePage === pageNum
-                      ? "bg-[#EC6608] text-white"
-                      : "border border-[#E6DFD6] bg-white text-[#57534E] hover:bg-[#FAF8F5]"
-                  )}
-                >
-                  {pageNum}
-                </button>
-              )
-            )}
+            <span className="px-2 font-semibold text-[#1C1917]">
+              {pagination.page} / {totalPages}
+            </span>
             <button
               type="button"
-              disabled={safePage >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={loading || !pagination.hasNextPage}
+              onClick={() => setPage((p) => p + 1)}
               aria-label="Next voters page"
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E6DFD6] bg-white text-[#57534E] hover:bg-[#FAF8F5] disabled:opacity-40"
             >
@@ -373,9 +483,15 @@ export default function VotersPage() {
       </Card>
 
       <VoterDetailsModal
+        key={activeVoter?.id ?? "closed"}
         voter={activeVoter}
-        onToggleDeceased={toggleVoterDeceased}
-        onClose={() => setActiveVoterId(null)}
+        onVoterUpdated={(updated) => {
+          setVoters((prev) =>
+            prev.map((item) => (item.id === updated.id ? updated : item))
+          );
+          setActiveVoter(updated);
+        }}
+        onClose={() => setActiveVoter(null)}
       />
     </div>
   );

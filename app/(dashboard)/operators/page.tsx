@@ -1,48 +1,162 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import axios from "axios";
 import {
   CheckCircle2,
-  Clock,
+  ChevronLeft,
+  ChevronRight,
   Eye,
-  MapPin,
   RotateCcw,
   Search,
   UserCheck,
+  Users,
 } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
+import {
+  ErrorBanner,
+  Skeleton,
+  TableEmptyRow,
+  TableRowsSkeleton,
+} from "@/components/ui/Skeleton";
 import { OperatorDetailsModal } from "@/components/modals/OperatorDetailsModal";
-import { OPERATORS, PCMC_WARDS } from "@/lib/data/pcmc-data";
+import {
+  getFieldExecutives,
+  parseFieldExecutivesError,
+  type FieldExecutive,
+} from "@/lib/api/field-executives";
+import type { WardsPagination } from "@/lib/api/wards";
+import { useDashboard } from "@/lib/context/DashboardContext";
 import { formatIndianNumber } from "@/lib/utils/format";
-import type { OperatorRecord, WardZone } from "@/lib/types/electoral";
 import { cn } from "@/lib/utils/cn";
 
+const PAGE_SIZE = 10;
+
+const INITIAL_PAGINATION: WardsPagination = {
+  page: 1,
+  limit: PAGE_SIZE,
+  total: 0,
+  totalPages: 1,
+  hasNextPage: false,
+  hasPrevPage: false,
+};
+
+function formatDateTime(value: string | null | undefined): string {
+  if (!value) return "Never";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+
 export default function OperatorsPage() {
-  const [selectedOperator, setSelectedOperator] =
-    useState<OperatorRecord | null>(null);
+  const { logout } = useDashboard();
+
+  const [executives, setExecutives] = useState<FieldExecutive[]>([]);
+  const [pagination, setPagination] =
+    useState<WardsPagination>(INITIAL_PAGINATION);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
   const [search, setSearch] = useState("");
-  const [zoneFilter, setZoneFilter] = useState<"all" | WardZone>("all");
-  const [roleFilter, setRoleFilter] = useState<string>("all");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [isActiveFilter, setIsActiveFilter] = useState<"all" | "true" | "false">(
+    "all"
+  );
+  const [page, setPage] = useState(1);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [selectedExecutive, setSelectedExecutive] =
+    useState<FieldExecutive | null>(null);
 
-  const filteredOperators = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return OPERATORS.filter((op) => {
-      if (zoneFilter !== "all" && op.zone !== zoneFilter) return false;
-      if (roleFilter !== "all" && op.role !== roleFilter) return false;
-      if (!q) return true;
-      return (
-        op.name.toLowerCase().includes(q) ||
-        op.assignedWards.toLowerCase().includes(q) ||
-        op.role.toLowerCase().includes(q)
-      );
-    });
-  }, [search, zoneFilter, roleFilter]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
-  const totalPendingQueue = OPERATORS.reduce((s, o) => s + o.pendingQueue, 0);
-  const avgSla = (
-    OPERATORS.reduce((s, o) => s + o.slaRate, 0) / OPERATORS.length
-  ).toFixed(1);
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+
+    const loadExecutives = async () => {
+      await Promise.resolve();
+      if (!active) return;
+
+      setLoading(true);
+      setError(null);
+
+      try {
+        const res = await getFieldExecutives(
+          {
+            search: debouncedSearch,
+            isActive:
+              isActiveFilter === "all" ? undefined : isActiveFilter === "true",
+            page,
+            limit: PAGE_SIZE,
+          },
+          controller.signal
+        );
+
+        if (!active) return;
+        setExecutives(res.data);
+        setPagination(res.pagination);
+      } catch (err) {
+        if (!active || axios.isCancel(err)) {
+          return;
+        }
+        const { message, isUnauthorized } = parseFieldExecutivesError(err);
+        setError(message);
+        setExecutives([]);
+        if (isUnauthorized) {
+          logout();
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    };
+
+    void loadExecutives();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [debouncedSearch, isActiveFilter, page, refreshTick, logout]);
+
+  const totals = useMemo(() => {
+    const activeCount = executives.filter((e) => e.isActive).length;
+    const visitedVoters = executives.reduce(
+      (sum, e) => sum + (e.visitedVotersCount || 0),
+      0
+    );
+    const supportiveVoters = executives.reduce(
+      (sum, e) => sum + (e.supportiveVotersCount || 0),
+      0
+    );
+
+    return {
+      total: pagination.total,
+      activeCount,
+      visitedVoters,
+      supportiveVoters,
+    };
+  }, [executives, pagination.total]);
+
+  const totalPages = Math.max(1, pagination.totalPages);
+  const rangeStart =
+    pagination.total === 0
+      ? 0
+      : (pagination.page - 1) * pagination.limit + 1;
+  const rangeEnd = Math.min(
+    pagination.page * pagination.limit,
+    pagination.total
+  );
 
   return (
     <div className="space-y-6">
@@ -55,11 +169,11 @@ export default function OperatorsPage() {
             </div>
             <div>
               <h1 className="text-lg font-extrabold tracking-tight text-[#1C1917] sm:text-xl">
-                Operator &amp; ERO Management
+                Field Executive Management
               </h1>
               <p className="mt-0.5 text-[13px] text-[#78716C]">
-                Electoral Registration Officers (EROs), AEROs, and BLO
-                Supervisors assigned across PCMC Zones A–D.
+                Monitor field executives, account status, visited voters, and
+                supportive voter counts.
               </p>
             </div>
           </div>
@@ -72,39 +186,51 @@ export default function OperatorsPage() {
               <UserCheck className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <p className="text-lg font-extrabold leading-tight text-[#1C1917] tabular-nums xl:text-xl">
-                {OPERATORS.length}
-              </p>
+              {loading ? (
+                <Skeleton tone="peach" className="mb-1 h-6 w-14" />
+              ) : (
+                <p className="text-lg font-extrabold leading-tight text-[#1C1917] tabular-nums xl:text-xl">
+                  {formatIndianNumber(totals.total)}
+                </p>
+              )}
               <p className="truncate text-[11.5px] font-medium text-[#78716C]">
-                Active Officers
+                Total Field Executives
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-3 rounded-none border border-[#F6DFCE] bg-[#FDF4EC] px-3.5 py-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-none bg-[#FDE4CF] text-[#D9581A]">
-              <MapPin className="h-5 w-5" />
+              <CheckCircle2 className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <p className="text-lg font-extrabold leading-tight text-[#1C1917] tabular-nums xl:text-xl">
-                {PCMC_WARDS.length}
-              </p>
+              {loading ? (
+                <Skeleton tone="peach" className="mb-1 h-6 w-14" />
+              ) : (
+                <p className="text-lg font-extrabold leading-tight text-[#1C1917] tabular-nums xl:text-xl">
+                  {formatIndianNumber(totals.activeCount)}
+                </p>
+              )}
               <p className="truncate text-[11.5px] font-medium text-[#78716C]">
-                Wards Supervised
+                Active Executives
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-3 rounded-none border border-[#F6DFCE] bg-[#FDF4EC] px-3.5 py-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-none bg-[#FDE4CF] text-[#D9581A]">
-              <Clock className="h-5 w-5" />
+              <Users className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <p className="text-lg font-extrabold leading-tight text-[#1C1917] tabular-nums xl:text-xl">
-                {formatIndianNumber(totalPendingQueue)}
-              </p>
+              {loading ? (
+                <Skeleton tone="peach" className="mb-1 h-6 w-14" />
+              ) : (
+                <p className="text-lg font-extrabold leading-tight text-[#1C1917] tabular-nums xl:text-xl">
+                  {formatIndianNumber(totals.visitedVoters)}
+                </p>
+              )}
               <p className="truncate text-[11.5px] font-medium text-[#78716C]">
-                Pending Queue
+                Visited Voters
               </p>
             </div>
           </div>
@@ -114,61 +240,58 @@ export default function OperatorsPage() {
               <CheckCircle2 className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <p className="text-lg font-extrabold leading-tight text-[#1C1917] tabular-nums xl:text-xl">
-                {avgSla}%
-              </p>
+              {loading ? (
+                <Skeleton className="mb-1 h-6 w-14" />
+              ) : (
+                <p className="text-lg font-extrabold leading-tight text-[#1C1917] tabular-nums xl:text-xl">
+                  {formatIndianNumber(totals.supportiveVoters)}
+                </p>
+              )}
               <p className="truncate text-[11.5px] font-medium text-[#78716C]">
-                Average SLA Rate
+                Supportive Voters
               </p>
             </div>
           </div>
         </div>
 
         {/* Search & Filters */}
-        <div className="mt-5 flex flex-col gap-3 lg:flex-row lg:items-center">
+        <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute top-3 left-3.5 h-4 w-4 text-[#9CA3AF]" />
             <input
               type="text"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by Officer Name, Role, or Assigned Ward..."
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Search by executive name, email, phone, or party code..."
               className="h-10 w-full rounded-xl border border-[#E6DFD6] bg-white pr-3 pl-10 text-[13px] text-[#1C1917] placeholder-[#8C837A] focus:border-[#D9581A] focus:outline-none"
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 lg:flex lg:items-center">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
             <select
-              aria-label="Filter operators by zone"
-              value={zoneFilter}
-              onChange={(e) => setZoneFilter(e.target.value as "all" | WardZone)}
+              aria-label="Filter field executives by status"
+              value={isActiveFilter}
+              onChange={(e) => {
+                setIsActiveFilter(e.target.value as "all" | "true" | "false");
+                setPage(1);
+              }}
               className="h-10 rounded-xl border border-[#E6DFD6] bg-white px-3 text-[13px] font-medium text-[#292524] focus:border-[#D9581A] focus:outline-none"
             >
-              <option value="all">All Zones</option>
-              <option value="Zone A">Zone A</option>
-              <option value="Zone B">Zone B</option>
-              <option value="Zone C">Zone C</option>
-              <option value="Zone D">Zone D</option>
-            </select>
-
-            <select
-              aria-label="Filter operators by role"
-              value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value)}
-              className="h-10 rounded-xl border border-[#E6DFD6] bg-white px-3 text-[13px] font-medium text-[#292524] focus:border-[#D9581A] focus:outline-none"
-            >
-              <option value="all">All Roles</option>
-              <option value="ERO">ERO</option>
-              <option value="AERO">AERO</option>
-              <option value="BLO Supervisor">BLO Supervisor</option>
+              <option value="all">Status: All</option>
+              <option value="true">Active Only</option>
+              <option value="false">Inactive Only</option>
             </select>
 
             <button
               type="button"
               onClick={() => {
                 setSearch("");
-                setZoneFilter("all");
-                setRoleFilter("all");
+                setDebouncedSearch("");
+                setIsActiveFilter("all");
+                setPage(1);
               }}
               className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[#F0CEB3] bg-[#FDF4EC] px-4 text-xs font-bold whitespace-nowrap text-[#C85014] transition-colors hover:bg-[#FDE4CF]"
             >
@@ -178,80 +301,116 @@ export default function OperatorsPage() {
           </div>
         </div>
 
-        {/* Operators Table */}
+        {error && (
+          <ErrorBanner
+            message={error}
+            onRetry={() => setRefreshTick((t) => t + 1)}
+            className="mt-4"
+          />
+        )}
+
+        {/* Executives Table */}
         <div className="mt-4 overflow-hidden rounded-xl border border-[#EAE4DC]">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[940px] text-left text-[13px]">
               <thead className="border-b border-[#EAE4DC] bg-[#FAF8F5] text-xs font-bold whitespace-nowrap text-[#57534E]">
                 <tr>
-                  <th className="px-4 py-3">Officer</th>
-                  <th className="px-4 py-3">Role</th>
-                  <th className="px-4 py-3">Zone</th>
-                  <th className="px-4 py-3">Assigned Wards</th>
-                  <th className="px-4 py-3 text-right">Pending Queue</th>
-                  <th className="px-4 py-3 text-right">SLA Rate</th>
-                  <th className="px-4 py-3 text-center">Node Status</th>
+                  <th className="px-4 py-3">Executive</th>
+                  <th className="px-4 py-3">Party</th>
+                  <th className="px-4 py-3">Contact</th>
+                  <th className="px-4 py-3 text-right">Visited Voters</th>
+                  <th className="px-4 py-3 text-right">Supportive Voters</th>
+                  <th className="px-4 py-3">Last Login</th>
+                  <th className="px-4 py-3 text-center">Status</th>
                   <th className="px-4 py-3 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F2ECE5] bg-white">
-                {filteredOperators.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={8}
-                      className="px-4 py-8 text-center text-sm text-[#78716C]"
-                    >
-                      No operators match your active filters.
-                    </td>
-                  </tr>
+                {loading ? (
+                  <TableRowsSkeleton rows={6} columns={8} />
+                ) : executives.length === 0 ? (
+                  <TableEmptyRow
+                    colSpan={8}
+                    icon={<UserCheck className="h-5 w-5" />}
+                    title={
+                      error
+                        ? "Unable to display field executives"
+                        : "No field executives found"
+                    }
+                    description={
+                      error
+                        ? "Try refreshing to reload field executives."
+                        : "No field executives match your search or status filter."
+                    }
+                    actionLabel={error ? "Retry" : "Reset Filters"}
+                    onAction={
+                      error
+                        ? () => setRefreshTick((t) => t + 1)
+                        : () => {
+                            setSearch("");
+                            setDebouncedSearch("");
+                            setIsActiveFilter("all");
+                            setPage(1);
+                          }
+                    }
+                  />
                 ) : (
-                  filteredOperators.map((op) => (
+                  executives.map((exec) => (
                     <tr
-                      key={op.id}
+                      key={exec.id}
                       className="transition-colors hover:bg-[#FAF8F5]"
                     >
                       <td className="px-4 py-3.5 align-middle font-bold whitespace-nowrap text-[#1C1917]">
-                        {op.name}
+                        <div>{exec.name}</div>
+                        <p className="text-[11px] font-normal text-[#78716C]">
+                          ID #{exec.id}
+                        </p>
                       </td>
                       <td className="px-4 py-3.5 align-middle whitespace-nowrap">
-                        <Badge tone="orange">{op.role}</Badge>
+                        <Badge tone="orange">{exec.partyCode}</Badge>
+                        <p className="mt-0.5 text-[11px] text-[#78716C]">
+                          {exec.partyName}
+                        </p>
                       </td>
                       <td className="px-4 py-3.5 align-middle whitespace-nowrap text-[#44403C]">
-                        {op.zone}
-                      </td>
-                      <td className="px-4 py-3.5 align-middle font-mono text-xs whitespace-nowrap text-[#57534E]">
-                        {op.assignedWards}
+                        <p className="font-medium text-[#1C1917]">
+                          {exec.email}
+                        </p>
+                        <p className="text-[11.5px] text-[#78716C]">
+                          {exec.phone}
+                        </p>
                       </td>
                       <td className="px-4 py-3.5 text-right align-middle font-semibold whitespace-nowrap text-[#1C1917] tabular-nums">
-                        {op.pendingQueue}
+                        {formatIndianNumber(exec.visitedVotersCount)}
                       </td>
                       <td className="px-4 py-3.5 text-right align-middle font-semibold whitespace-nowrap text-[#15803D] tabular-nums">
-                        {op.slaRate.toFixed(1)}%
+                        {formatIndianNumber(exec.supportiveVotersCount)}
+                      </td>
+                      <td className="px-4 py-3.5 align-middle text-xs whitespace-nowrap text-[#57534E]">
+                        {formatDateTime(exec.lastLoginAt)}
                       </td>
                       <td className="px-4 py-3.5 text-center align-middle whitespace-nowrap">
                         <span
                           className={cn(
                             "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold",
-                            op.nodeStatus === "Online"
+                            exec.isActive
                               ? "bg-[#E6F7ED] text-[#15803D]"
-                              : "bg-[#FEF3DC] text-[#B45309]"
+                              : "bg-[#FCE8EA] text-[#BE123C]"
                           )}
                         >
                           <span
                             className={cn(
                               "h-1.5 w-1.5 rounded-full",
-                              op.nodeStatus === "Online"
-                                ? "bg-[#16A34A]"
-                                : "bg-[#D97706]"
+                              exec.isActive ? "bg-[#16A34A]" : "bg-[#DC2626]"
                             )}
                           />
-                          {op.nodeStatus}
+                          {exec.isActive ? "Active" : "Inactive"}
                         </span>
                       </td>
                       <td className="px-4 py-3.5 text-right align-middle whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => setSelectedOperator(op)}
+                          onClick={() => setSelectedExecutive(exec)}
                           className="inline-flex items-center gap-1.5 rounded-lg border border-[#F0CEB3] bg-[#FDF4EC] px-3 py-1 text-xs font-semibold whitespace-nowrap text-[#C85014] transition-colors hover:bg-[#FDE4CF]"
                         >
                           <Eye className="h-3.5 w-3.5 shrink-0" />
@@ -266,22 +425,50 @@ export default function OperatorsPage() {
           </div>
         </div>
 
-        <p className="mt-4 text-xs text-[#78716C]">
-          Showing{" "}
-          <span className="font-semibold text-[#1C1917]">
-            {filteredOperators.length}
-          </span>{" "}
-          of{" "}
-          <span className="font-semibold text-[#1C1917]">
-            {OPERATORS.length}
-          </span>{" "}
-          Assigned Officers
-        </p>
+        {/* Pagination */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-[#78716C]">
+          <p>
+            Showing{" "}
+            <span className="font-semibold text-[#1C1917]">
+              {rangeStart} – {rangeEnd}
+            </span>{" "}
+            of{" "}
+            <span className="font-semibold text-[#1C1917]">
+              {formatIndianNumber(pagination.total)}
+            </span>{" "}
+            Field Executives
+          </p>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={loading || !pagination.hasPrevPage}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              aria-label="Previous field executives page"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E6DFD6] bg-white text-[#57534E] hover:bg-[#FAF8F5] disabled:opacity-40"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <span className="px-2 font-semibold text-[#1C1917]">
+              {pagination.page} / {totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={loading || !pagination.hasNextPage}
+              onClick={() => setPage((p) => p + 1)}
+              aria-label="Next field executives page"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E6DFD6] bg-white text-[#57534E] hover:bg-[#FAF8F5] disabled:opacity-40"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
       </Card>
 
       <OperatorDetailsModal
-        operator={selectedOperator}
-        onClose={() => setSelectedOperator(null)}
+        key={selectedExecutive?.id ?? "executive-closed"}
+        operator={selectedExecutive}
+        onClose={() => setSelectedExecutive(null)}
       />
     </div>
   );
