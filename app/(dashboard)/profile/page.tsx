@@ -7,7 +7,6 @@ import {
   Building2,
   Calendar,
   Camera,
-  Check,
   CheckCircle2,
   Clock,
   Eye,
@@ -16,11 +15,9 @@ import {
   Loader2,
   Lock,
   Mail,
-  Pencil,
   ShieldCheck,
   User,
   UserCog,
-  X,
 } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { ErrorBanner, Skeleton } from "@/components/ui/Skeleton";
@@ -55,7 +52,6 @@ export default function ProfilePage() {
     profileError,
     refreshAdminProfile,
     showToast,
-    updateAuthProfile,
     logout,
   } = useDashboard();
 
@@ -65,11 +61,6 @@ export default function ProfilePage() {
   const liveEmail = admin?.email?.trim() || authProfile.email || "";
   const livePartyName =
     admin?.partyName?.trim() || authProfile.partyName || "";
-
-  const [isEditing, setIsEditing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [fullName, setFullName] = useState("");
-  const [designation, setDesignation] = useState("");
 
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -82,12 +73,8 @@ export default function ProfilePage() {
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
 
   const isProfileSkeleton = profileLoading && !admin;
-  const displayFullName = isEditing
-    ? fullName
-    : liveName || "—";
-  const displayRole = isEditing
-    ? designation
-    : liveRole || "—";
+  const displayFullName = liveName || "—";
+  const displayRole = liveRole || "—";
   const displayEmail = liveEmail || "—";
   const displayPartyName = livePartyName || "—";
   const displayLastLogin = formatTimestamp(admin?.lastLoginAt);
@@ -95,24 +82,6 @@ export default function ProfilePage() {
   const isAccountActive = admin?.isActive ?? true;
   const avatarLetter =
     (liveName || liveEmail).trim().charAt(0).toUpperCase() || "A";
-
-  const handleStartEdit = () => {
-    setFullName(liveName);
-    setDesignation(liveRole);
-    setIsEditing(true);
-  };
-
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    updateAuthProfile({
-      displayName: fullName.trim() || liveName,
-      roleLabel: designation.trim() || liveRole,
-    });
-    showToast("Admin profile updated.");
-    setIsEditing(false);
-    setSaving(false);
-  };
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -245,21 +214,10 @@ export default function ProfilePage() {
               )}
             </div>
           </div>
-
-          {!isEditing && (
-            <button
-              type="button"
-              onClick={handleStartEdit}
-              className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-[#F0CEB3] bg-white px-4 text-[13px] font-bold text-[#D9581A] shadow-2xs transition-colors hover:bg-[#FDF4EC]"
-            >
-              <Pencil className="h-3.5 w-3.5" />
-              <span>Edit Profile</span>
-            </button>
-          )}
         </div>
 
         {/* Personal Information */}
-        <form onSubmit={handleSave} className="mt-6">
+        <div className="mt-6">
           <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <div className="flex h-6 w-6 items-center justify-center rounded-md bg-[#FDF0E6] text-[#D9581A]">
@@ -269,27 +227,6 @@ export default function ProfilePage() {
                 Personal Information
               </h3>
             </div>
-
-            {isEditing && (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsEditing(false)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#E6DFD6] bg-white px-3 py-1.5 text-xs font-semibold text-[#57534E] hover:bg-[#FAF8F5]"
-                >
-                  <X className="h-3.5 w-3.5" />
-                  <span>Cancel</span>
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="inline-flex items-center gap-1 rounded-lg bg-[#EC6608] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#D45516] disabled:opacity-60"
-                >
-                  <Check className="h-3.5 w-3.5" />
-                  <span>{saving ? "Saving..." : "Save Changes"}</span>
-                </button>
-              </div>
-            )}
           </div>
 
           <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
@@ -302,14 +239,7 @@ export default function ProfilePage() {
                 <p className="text-[11.5px] font-medium text-[#78716C]">
                   Full Name
                 </p>
-                {isEditing ? (
-                  <input
-                    type="text"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    className="mt-0.5 h-8 w-full rounded-lg border border-[#E6DFD6] bg-white px-2.5 text-sm font-bold text-[#1C1917] focus:border-[#D9581A] focus:outline-none"
-                  />
-                ) : isProfileSkeleton ? (
+                {isProfileSkeleton ? (
                   <Skeleton className="mt-1 h-4.5 w-36" />
                 ) : (
                   <p className="truncate text-sm font-bold text-[#1C1917]">
@@ -328,14 +258,7 @@ export default function ProfilePage() {
                 <p className="text-[11.5px] font-medium text-[#78716C]">
                   Role
                 </p>
-                {isEditing ? (
-                  <input
-                    type="text"
-                    value={designation}
-                    onChange={(e) => setDesignation(e.target.value)}
-                    className="mt-0.5 h-8 w-full rounded-lg border border-[#E6DFD6] bg-white px-2.5 text-sm font-bold text-[#1C1917] focus:border-[#D9581A] focus:outline-none"
-                  />
-                ) : isProfileSkeleton ? (
+                {isProfileSkeleton ? (
                   <Skeleton className="mt-1 h-4.5 w-28" />
                 ) : (
                   <p className="truncate text-sm font-bold text-[#1C1917]">
@@ -421,7 +344,7 @@ export default function ProfilePage() {
               </div>
             </div>
           </div>
-        </form>
+        </div>
 
         {/* Bottom Account Status Bar */}
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#EFEAE3] bg-[#FAF8F5] px-4 py-3.5">
