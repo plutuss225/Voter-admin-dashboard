@@ -300,7 +300,7 @@ export function CreateBoothModal({
                 disabled={submitting}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Govt. Boys Senior Secondary School, Ward 24 (Booth 1)"
+                placeholder="e.g. Govt. Boys Senior Secondary School, Ward 24 "
                 className="h-10 w-full rounded-xl border border-[#E6DFD6] bg-white px-3 text-sm text-[#1C1917] placeholder-[#9CA3AF] focus:border-[#EC6608] focus:outline-none disabled:bg-[#FAF8F5]"
               />
             </div>

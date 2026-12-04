@@ -1,12 +1,15 @@
 import axios from "axios";
 import { clearAuthSession, getStoredAuthSession } from "@/lib/auth/session";
 
-const rawBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
+const rawBaseUrl = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "").trim();
 
 /**
  * Normalized centralized backend base URL sourced from NEXT_PUBLIC_API_BASE_URL.
+ * Strips trailing slashes and an accidental `/api` suffix because client paths already begin with `/api/...`.
  */
-export const API_BASE_URL = rawBaseUrl.replace(/\/+$/, "");
+export const API_BASE_URL = rawBaseUrl
+  .replace(/\/+$/, "")
+  .replace(/\/api$/i, "");
 
 if (typeof window !== "undefined" && !API_BASE_URL) {
   console.warn(

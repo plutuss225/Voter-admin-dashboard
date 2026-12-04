@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import axios from "axios";
 import {
   Building2,
-  CheckCircle2,
   Home,
   Loader2,
   MapPin,
@@ -247,11 +246,6 @@ export function WardBoothsModal({ ward, onClose }: WardBoothsModalProps) {
     : rawFamilies;
   const voters = votersList ?? wardDetail?.voters ?? [];
 
-  const turnoutPct =
-    displayWard.voterCount > 0
-      ? Math.round((displayWard.votedCount / displayWard.voterCount) * 100)
-      : 0;
-
   const hasActiveFilters = Boolean(
     searchInput.trim() ||
       statusFilter ||
@@ -403,14 +397,14 @@ export function WardBoothsModal({ ward, onClose }: WardBoothsModalProps) {
 
         <div className="space-y-4 p-5">
           {/* Summary Stats */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="flex items-center gap-3 rounded-xl border border-[#F6DFCE] bg-[#FDF4EC] px-4 py-3">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#FDE4CF] text-[#D9581A]">
                 <Home className="h-4.5 w-4.5" />
               </div>
               <div>
                 <p className="text-base font-extrabold text-[#1C1917] tabular-nums">
-                  {formatIndianNumber(displayWard.familyCount)}
+                  {formatIndianNumber(displayWard.familyCount ?? 0)}
                 </p>
                 <p className="text-xs font-medium text-[#78716C]">Families</p>
               </div>
@@ -422,23 +416,11 @@ export function WardBoothsModal({ ward, onClose }: WardBoothsModalProps) {
               </div>
               <div>
                 <p className="text-base font-extrabold text-[#1C1917] tabular-nums">
-                  {formatIndianNumber(displayWard.voterCount)}
+                  {formatIndianNumber(displayWard.voterCount ?? 0)}
                 </p>
                 <p className="text-xs font-medium text-[#78716C]">
                   Total Voters
                 </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3 rounded-xl border border-[#E6E9DF] bg-[#F8FBF5] px-4 py-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#66BB33] text-white">
-                <CheckCircle2 className="h-4.5 w-4.5" />
-              </div>
-              <div>
-                <p className="text-base font-extrabold text-[#1C1917] tabular-nums">
-                  {formatIndianNumber(displayWard.votedCount)} ({turnoutPct}%)
-                </p>
-                <p className="text-xs font-medium text-[#78716C]">Voted</p>
               </div>
             </div>
           </div>

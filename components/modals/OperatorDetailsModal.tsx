@@ -229,7 +229,7 @@ export function OperatorDetailsModal({
           )}
 
           {/* Performance Stats */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="flex items-center gap-3 rounded-xl border border-[#F6DFCE] bg-[#FDF4EC] px-4 py-3.5">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#FDE4CF] text-[#D9581A]">
                 <Users className="h-4.5 w-4.5" />
@@ -274,24 +274,6 @@ export function OperatorDetailsModal({
                 </p>
                 <p className="text-xs font-medium text-[#78716C]">
                   Support Rate
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3 rounded-xl border border-[#EFEAE3] bg-[#FAF8F5] px-4 py-3.5">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#E6F7ED] text-[#15803D]">
-                <CheckCircle2 className="h-4.5 w-4.5" />
-              </div>
-              <div>
-                {loading && !detail ? (
-                  <Skeleton className="mb-1 h-6 w-14" />
-                ) : (
-                  <p className="text-lg font-extrabold text-[#1C1917] tabular-nums">
-                    {visitStats ? formatIndianNumber(visitStats.votedCount) : "—"}
-                  </p>
-                )}
-                <p className="text-xs font-medium text-[#78716C]">
-                  Voted Count
                 </p>
               </div>
             </div>

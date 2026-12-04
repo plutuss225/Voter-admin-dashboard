@@ -4,7 +4,10 @@ import type { WardRecord } from "@/lib/types/electoral";
  * Formats numbers using the Indian numbering system (e.g. 18,42,624).
  */
 export function formatIndianNumber(value: number): string {
-  return new Intl.NumberFormat("en-IN").format(value);
+  const numeric = Number(value);
+  return Number.isFinite(numeric)
+    ? new Intl.NumberFormat("en-IN").format(numeric)
+    : "0";
 }
 
 /**
