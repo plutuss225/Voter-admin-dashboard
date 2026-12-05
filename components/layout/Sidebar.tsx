@@ -7,6 +7,7 @@ import { useState } from "react";
 import {
   BarChart3,
   Building2,
+  Calendar,
   LayoutGrid,
   LogOut,
   Map,
@@ -26,9 +27,22 @@ interface NavItem {
 
 const CORE_NAV: NavItem[] = [
   { label: "Dashboard", href: "/", icon: LayoutGrid },
-  { label: "Voter Records", href: "/voters", icon: Users },
-  { label: "Ward Management", href: "/wards", icon: Map },
-  { label: "Booth Management", href: "/booths", icon: Building2 },
+  {
+    label: "Voter Records",
+    href: "/voters",
+    icon: Users
+  },
+  {
+    label: "Ward Management",
+    href: "/wards",
+    icon: Map
+  },
+  {
+    label: "Booth Management",
+    href: "/booths",
+    icon: Building2
+  },
+  { label: "Events", href: "/events", icon: Calendar },
   { label: "Reports & Analytics", href: "/reports", icon: BarChart3 },
   { label: "Operator Management", href: "/operators", icon: UserCheck },
 ];

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import {
   ChevronLeft,
@@ -68,6 +68,11 @@ export default function VotersPage() {
   const [hasVotedFilter, setHasVotedFilter] = useState<"all" | "true" | "false">(
     "all"
   );
+  const [genderFilter, setGenderFilter] = useState("all");
+  const [ageFilter, setAgeFilter] = useState("all");
+  const [sortBy, setSortBy] = useState<
+    "default" | "name-asc" | "name-desc" | "age-asc" | "age-desc"
+  >("default");
   const [page, setPage] = useState(1);
   const [refreshTick, setRefreshTick] = useState(0);
   const [activeVoter, setActiveVoter] = useState<WardVoter | null>(null);
@@ -171,8 +176,46 @@ export default function VotersPage() {
     setStatusFilter("");
     setColorCodeFilter("");
     setHasVotedFilter("all");
+    setGenderFilter("all");
+    setAgeFilter("all");
+    setSortBy("default");
     setPage(1);
   };
+
+  const displayedVoters = useMemo(() => {
+    const filtered = voters.filter((voter) => {
+      if (genderFilter !== "all") {
+        const g = (voter.gender ?? "").trim().toLowerCase();
+        if (g !== genderFilter.toLowerCase()) return false;
+      }
+      if (ageFilter !== "all") {
+        const age = Number(voter.age ?? 0);
+        if (ageFilter === "18-25" && (age < 18 || age > 25)) return false;
+        if (ageFilter === "26-40" && (age < 26 || age > 40)) return false;
+        if (ageFilter === "41-60" && (age < 41 || age > 60)) return false;
+        if (ageFilter === "60+" && age <= 60) return false;
+      }
+      return true;
+    });
+
+    if (sortBy === "default") return filtered;
+
+    return [...filtered].sort((a, b) => {
+      if (sortBy === "name-asc") {
+        return (a.fullName ?? "").localeCompare(b.fullName ?? "");
+      }
+      if (sortBy === "name-desc") {
+        return (b.fullName ?? "").localeCompare(a.fullName ?? "");
+      }
+      if (sortBy === "age-asc") {
+        return Number(a.age ?? 0) - Number(b.age ?? 0);
+      }
+      if (sortBy === "age-desc") {
+        return Number(b.age ?? 0) - Number(a.age ?? 0);
+      }
+      return 0;
+    });
+  }, [voters, genderFilter, ageFilter, sortBy]);
 
   const totalPages = Math.max(1, pagination.totalPages);
   const rangeStart =
@@ -278,17 +321,50 @@ export default function VotersPage() {
             </select>
 
             <select
-              aria-label="Filter voters by voted status"
-              value={hasVotedFilter}
-              onChange={(e) => {
-                setHasVotedFilter(e.target.value as "all" | "true" | "false");
-                setPage(1);
-              }}
+              aria-label="Filter voters by gender"
+              value={genderFilter}
+              onChange={(e) => setGenderFilter(e.target.value)}
               className="h-10 rounded-xl border border-[#E6DFD6] bg-white px-3 text-[13px] font-medium text-[#292524] focus:border-[#D9581A] focus:outline-none"
             >
-              <option value="all">Voted: All</option>
-              <option value="true">Has Voted</option>
-              <option value="false">Not Voted</option>
+              <option value="all">Gender: All</option>
+              <option value="Male">Male</option>
+              <option value="Female">Female</option>
+              <option value="Other">Other</option>
+            </select>
+
+            <select
+              aria-label="Filter voters by age group"
+              value={ageFilter}
+              onChange={(e) => setAgeFilter(e.target.value)}
+              className="h-10 rounded-xl border border-[#E6DFD6] bg-white px-3 text-[13px] font-medium text-[#292524] focus:border-[#D9581A] focus:outline-none"
+            >
+              <option value="all">Age: All</option>
+              <option value="18-25">18 - 25 yrs</option>
+              <option value="26-40">26 - 40 yrs</option>
+              <option value="41-60">41 - 60 yrs</option>
+              <option value="60+">60+ yrs</option>
+            </select>
+
+            <select
+              aria-label="Sort voters"
+              value={sortBy}
+              onChange={(e) =>
+                setSortBy(
+                  e.target.value as
+                    | "default"
+                    | "name-asc"
+                    | "name-desc"
+                    | "age-asc"
+                    | "age-desc"
+                )
+              }
+              className="h-10 rounded-xl border border-[#E6DFD6] bg-white px-3 text-[13px] font-medium text-[#292524] focus:border-[#D9581A] focus:outline-none"
+            >
+              <option value="default">Sort: Default</option>
+              <option value="name-asc">Name: A - Z</option>
+              <option value="name-desc">Name: Z - A</option>
+              <option value="age-asc">Age: Low to High</option>
+              <option value="age-desc">Age: High to Low</option>
             </select>
 
             <button
@@ -347,8 +423,17 @@ export default function VotersPage() {
                       error ? () => setRefreshTick((t) => t + 1) : resetFilters
                     }
                   />
+                ) : displayedVoters.length === 0 ? (
+                  <TableEmptyRow
+                    colSpan={7}
+                    icon={<Users className="h-5 w-5" />}
+                    title="No matching voter records"
+                    description="No electors match the selected gender or age filter."
+                    actionLabel="Reset Filters"
+                    onAction={resetFilters}
+                  />
                 ) : (
-                  voters.map((voter, idx) => {
+                  displayedVoters.map((voter, idx) => {
                     const srNo =
                       (pagination.page - 1) * pagination.limit + idx + 1;
                     const { label, badgeClass, dotClass } =
