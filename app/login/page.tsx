@@ -48,6 +48,9 @@ export default function LoginPage() {
         password,
       });
       saveAuthSession(session, { persistent: rememberMe });
+      if (typeof window !== "undefined" && session?.token) {
+        window.localStorage.setItem("voter_backend_token", session.token);
+      }
       router.replace("/");
     } catch (err) {
       setError(getLoginErrorMessage(err));
