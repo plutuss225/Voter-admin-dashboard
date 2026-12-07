@@ -12,12 +12,14 @@ export interface AdminDashboardStatsResponse {
 export interface AdminDashboardWardDefinition {
   id: number;
   wardNo: string;
+  code?: string;
   name: string;
   zone: WardZone;
   totalElectors: number;
+  verifiedRoll?: number;
   pendingBloAudit: number;
-  boothsCount: number;
-  amfCompliantBooths: number;
+  boothsCount?: number;
+  amfCompliantBooths?: number;
   slaCompliance: number;
   eroOfficer: string;
 }
@@ -92,10 +94,13 @@ function mapWardDefinitionToRecord(
   return {
     id: Number(item.id),
     wardNo: wardNoStr,
-    code: paddedCode,
+    code: item.code?.trim() || paddedCode,
     name: item.name ?? "",
     zone: item.zone,
-    verifiedRoll: Math.max(0, totalElectors - pendingBloAudit),
+    verifiedRoll:
+      item.verifiedRoll !== undefined
+        ? Number(item.verifiedRoll)
+        : Math.max(0, totalElectors - pendingBloAudit),
     pendingBloAudit,
     totalElectors,
     boothsCount: Number(item.boothsCount ?? 0),
@@ -153,6 +158,41 @@ export async function getAdminDashboardWards(
   const items = extractPayloadArray<AdminDashboardWardDefinition>(data, [
     "data",
     "wards",
+    "items",
+  ]);
+
+  return items.map(mapWardDefinitionToRecord);
+}
+
+/**
+ * Fetches ward verification graph data from GET /api/admin/dashboard/ward-verification-chart.
+ */
+export async function getAdminDashboardWardVerificationChart(
+  params: GetAdminDashboardWardsParams = {},
+  signal?: AbortSignal
+): Promise<WardRecord[]> {
+  const query: Record<string, string> = {};
+  const search = params.search?.trim();
+  if (search) {
+    query.search = search;
+  }
+  const zone = params.zone?.trim();
+  if (zone) {
+    query.zone = zone;
+  }
+
+  const { data } = await apiClient.get<unknown>(
+    "/api/admin/dashboard/ward-verification-chart",
+    {
+      params: query,
+      headers: getDashboardAuthHeaders(),
+      signal,
+    }
+  );
+
+  const items = extractPayloadArray<AdminDashboardWardDefinition>(data, [
+    "wards",
+    "data",
     "items",
   ]);
 
@@ -274,6 +314,16 @@ export function parseDashboardWardsError(error: unknown): {
   isUnauthorized: boolean;
 } {
   return parseDashboardError(error, "dashboard wards");
+}
+
+/**
+ * Interprets GET /api/admin/dashboard/ward-verification-chart API failures into user-facing messages.
+ */
+export function parseDashboardWardVerificationChartError(error: unknown): {
+  message: string;
+  isUnauthorized: boolean;
+} {
+  return parseDashboardError(error, "ward verification chart");
 }
 
 /**

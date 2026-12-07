@@ -3,6 +3,8 @@ export interface AdminUser {
   name: string;
   email: string;
   role: string;
+  partyId?: number | null;
+  partyCode?: string | null;
   partyName?: string | null;
   party_name?: string | null;
   party?: string | null;
@@ -20,9 +22,11 @@ export function normalizeAdminUser(raw: AdminUser): AdminUser {
     raw.party_name?.trim() ||
     raw.party?.trim() ||
     null;
+  const partyCode = raw.partyCode?.trim() || null;
 
   return {
     ...raw,
+    partyCode,
     partyName,
   };
 }

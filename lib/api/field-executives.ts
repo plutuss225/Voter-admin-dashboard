@@ -5,6 +5,33 @@ import type {
 } from "@/lib/api/reports";
 import type { WardsPagination, WardVoter } from "@/lib/api/wards";
 
+export type StaffRole =
+  | "field_executive"
+  | "event_executive"
+  | "pr_office_executive";
+
+export interface StaffRoleOption {
+  role: StaffRole;
+  label: string;
+}
+
+export const DEFAULT_STAFF_ROLE_OPTIONS: StaffRoleOption[] = [
+  { role: "field_executive", label: "Field Executive" },
+  { role: "event_executive", label: "Event Executive" },
+  { role: "pr_office_executive", label: "PR Office Executive" },
+];
+
+export function formatStaffRoleLabel(role: string | undefined | null): string {
+  const matched = DEFAULT_STAFF_ROLE_OPTIONS.find((item) => item.role === role);
+  if (matched) return matched.label;
+  if (!role) return "Field Executive";
+  return role
+    .split("_")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
 export interface FieldExecutive {
   id: number;
   partyId: number;
@@ -13,6 +40,7 @@ export interface FieldExecutive {
   name: string;
   phone: string;
   email: string;
+  role?: StaffRole | string;
   isActive: boolean;
   status: string;
   lastLoginAt: string | null;
@@ -43,8 +71,24 @@ export interface GetFieldExecutivesParams {
   partyCode?: string;
   search?: string;
   isActive?: boolean;
+  role?: StaffRole | "";
   page?: number;
   limit?: number;
+}
+
+export interface SignupFieldExecutivePayload {
+  name: string;
+  phone: string;
+  email: string;
+  password: string;
+  partyCode: string;
+  role: StaffRole;
+}
+
+export interface SignupFieldExecutiveResponse {
+  message: string;
+  role?: StaffRole | string;
+  fieldExecutive: FieldExecutive;
 }
 
 export interface GetFieldExecutivesResponse {
@@ -69,6 +113,11 @@ function buildFieldExecutivesQueryParams(
 
   if (typeof params.isActive === "boolean") {
     query.isActive = params.isActive;
+  }
+
+  const role = params.role?.trim();
+  if (role) {
+    query.role = role;
   }
 
   if (typeof params.page === "number" && params.page >= 1) {
@@ -137,6 +186,41 @@ export async function getFieldExecutiveById(
 }
 
 /**
+ * Fetches available staff roles from GET /api/staff/roles.
+ */
+export async function getStaffRoles(
+  signal?: AbortSignal
+): Promise<StaffRoleOption[]> {
+  const { data } = await apiClient.get<{ roles?: StaffRoleOption[] }>(
+    "/api/staff/roles",
+    { signal }
+  );
+  return Array.isArray(data?.roles) && data.roles.length > 0
+    ? data.roles
+    : DEFAULT_STAFF_ROLE_OPTIONS;
+}
+
+/**
+ * Registers a new staff/executive account via POST /api/staff/signup (Admin only).
+ */
+export async function signupFieldExecutive(
+  payload: SignupFieldExecutivePayload
+): Promise<SignupFieldExecutiveResponse> {
+  const { data } = await apiClient.post<SignupFieldExecutiveResponse>(
+    "/api/staff/signup",
+    {
+      name: payload.name.trim(),
+      phone: payload.phone.trim(),
+      email: payload.email.trim(),
+      password: payload.password,
+      partyCode: payload.partyCode.trim(),
+      role: payload.role,
+    }
+  );
+  return data;
+}
+
+/**
  * Interprets field executive API failures into user-facing messages.
  */
 export function parseFieldExecutivesError(error: unknown): {
@@ -175,6 +259,15 @@ export function parseFieldExecutivesError(error: unknown): {
     if (status === 404) {
       return {
         message: serverMessage || "Field executive not found.",
+        isUnauthorized: false,
+      };
+    }
+
+    if (status === 409) {
+      return {
+        message:
+          serverMessage ||
+          "An executive with this email or phone number already exists.",
         isUnauthorized: false,
       };
     }

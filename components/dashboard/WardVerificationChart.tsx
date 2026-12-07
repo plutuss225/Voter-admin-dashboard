@@ -6,8 +6,8 @@ import { Clock, MapPin, RotateCcw, Search } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { BarChartSkeleton, ErrorBanner } from "@/components/ui/Skeleton";
 import {
-  getAdminDashboardWards,
-  parseDashboardWardsError,
+  getAdminDashboardWardVerificationChart,
+  parseDashboardWardVerificationChartError,
 } from "@/lib/api/dashboard";
 import { formatIndianNumber } from "@/lib/utils/format";
 import { useDashboard } from "@/lib/context/DashboardContext";
@@ -50,10 +50,8 @@ export function WardVerificationChart() {
   const {
     selectedWardId,
     setSelectedWardId,
-    dashboardWards,
-    dashboardWardsLoading,
-    dashboardWardsError,
-    refreshDashboardWards,
+    authHydrated,
+    authSession,
     logout,
   } = useDashboard();
 
@@ -62,41 +60,41 @@ export function WardVerificationChart() {
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [hoveredId, setHoveredId] = useState<number | null>(null);
 
-  const [filteredWards, setFilteredWards] = useState<WardRecord[]>([]);
-  const [filteredLoading, setFilteredLoading] = useState(false);
-  const [filteredError, setFilteredError] = useState<string | null>(null);
-  const [filteredTick, setFilteredTick] = useState(0);
+  const [chartWards, setChartWards] = useState<WardRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const next = searchInput.trim();
-      if (next !== debouncedSearch && (next !== "" || zoneFilter !== "All")) {
-        setFilteredLoading(true);
+      if (next !== debouncedSearch) {
+        setLoading(true);
       }
       setDebouncedSearch(next);
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [searchInput, debouncedSearch, zoneFilter]);
+  }, [searchInput, debouncedSearch]);
 
   const hasApiQueryFilter = zoneFilter !== "All" || debouncedSearch !== "";
 
   useEffect(() => {
-    if (!hasApiQueryFilter) {
+    if (!authHydrated || !authSession?.token) {
       return;
     }
 
     const controller = new AbortController();
     let active = true;
 
-    const loadFilteredWards = async () => {
+    const loadChartWards = async () => {
       await Promise.resolve();
       if (!active) return;
 
-      setFilteredLoading(true);
-      setFilteredError(null);
+      setLoading(true);
+      setError(null);
 
       try {
-        const list = await getAdminDashboardWards(
+        const list = await getAdminDashboardWardVerificationChart(
           {
             zone: zoneFilter === "All" ? undefined : zoneFilter,
             search: debouncedSearch || undefined,
@@ -104,42 +102,39 @@ export function WardVerificationChart() {
           controller.signal
         );
         if (!active) return;
-        setFilteredWards(list);
+        setChartWards(list);
       } catch (err) {
         if (!active || axios.isCancel(err)) {
           return;
         }
-        const { message, isUnauthorized } = parseDashboardWardsError(err);
-        setFilteredError(message);
-        setFilteredWards([]);
+        const { message, isUnauthorized } =
+          parseDashboardWardVerificationChartError(err);
+        setError(message);
+        setChartWards([]);
         if (isUnauthorized) {
           logout();
         }
       } finally {
         if (active) {
-          setFilteredLoading(false);
+          setLoading(false);
         }
       }
     };
 
-    void loadFilteredWards();
+    void loadChartWards();
 
     return () => {
       active = false;
       controller.abort();
     };
-  }, [hasApiQueryFilter, zoneFilter, debouncedSearch, filteredTick, logout]);
-
-  const activeSourceWards = hasApiQueryFilter ? filteredWards : dashboardWards;
-  const loading = hasApiQueryFilter ? filteredLoading : dashboardWardsLoading;
-  const error = hasApiQueryFilter ? filteredError : dashboardWardsError;
+  }, [authHydrated, authSession?.token, zoneFilter, debouncedSearch, refreshTick, logout]);
 
   const displayedWards = useMemo(
     () =>
       hasApiQueryFilter
-        ? activeSourceWards
-        : activeSourceWards.slice(0, 12),
-    [hasApiQueryFilter, activeSourceWards]
+        ? chartWards
+        : chartWards.slice(0, 12),
+    [hasApiQueryFilter, chartWards]
   );
 
   const highlightedWardId =
@@ -161,11 +156,7 @@ export function WardVerificationChart() {
   const yTicks = [4, 3, 2, 1, 0].map((step) => (maxY / 4) * step);
 
   const handleRetry = () => {
-    if (hasApiQueryFilter) {
-      setFilteredTick((t) => t + 1);
-    } else {
-      refreshDashboardWards();
-    }
+    setRefreshTick((t) => t + 1);
   };
 
   const handleResetFilters = () => {
@@ -214,11 +205,8 @@ export function WardVerificationChart() {
                 key={zone}
                 type="button"
                 onClick={() => {
-                  if (
-                    zone !== zoneFilter &&
-                    (zone !== "All" || debouncedSearch !== "")
-                  ) {
-                    setFilteredLoading(true);
+                  if (zone !== zoneFilter) {
+                    setLoading(true);
                   }
                   setZoneFilter(zone);
                 }}

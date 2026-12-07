@@ -42,6 +42,8 @@ export interface WardVoter {
   partyCode?: string;
   wardId?: number;
   wardNo?: string;
+  wardName?: string | null;
+  area?: string | null;
   familyId: number;
   epicNumber: string;
   fullName: string;
@@ -51,12 +53,23 @@ export interface WardVoter {
   gender: string;
   age: number;
   dateOfBirth: string;
-  mobile: string;
+  mobile: string | null;
   partNumber: string;
   serialNumber: number;
   colorCode: string;
   status: string;
   hasVoted: boolean;
+  isVisited?: boolean;
+  isVip?: boolean;
+  voterCondition?: string | null;
+  isShifted?: boolean;
+  isDead?: boolean;
+  visitedByExecutiveId?: number | null;
+  visitedAt?: string | null;
+  total_pr_visit_count?: number;
+  pr_visit_reasons?: string[];
+  event_visit_count?: number;
+  visited_event_ids?: number[];
   family?: WardFamily | null;
   createdAt: string;
 }

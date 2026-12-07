@@ -26,6 +26,15 @@ export interface GetVotersResponse {
   pagination: WardsPagination;
 }
 
+export interface GetVisitListVotersParams {
+  partyCode?: string;
+  search?: string;
+  wards?: string;
+  wardNo?: string;
+  page?: number;
+  limit?: number;
+}
+
 export const VOTER_COLOR_BADGES: Record<
   string,
   { badge: string; dot: string }
@@ -190,24 +199,11 @@ function buildVotersQueryParams(
   return query;
 }
 
-/**
- * Fetches paginated, filtered voters with family details from GET /api/voters.
- */
-export async function getVoters(
-  params: GetVotersParams = {},
-  signal?: AbortSignal
-): Promise<GetVotersResponse> {
-  const { data } = await apiClient.get<GetVotersResponse | WardVoter[]>(
-    "/api/voters",
-    {
-      params: buildVotersQueryParams(params),
-      signal,
-    }
-  );
-
-  const page = params.page ?? 1;
-  const limit = params.limit ?? 10;
-
+function normalizePaginatedVotersResponse(
+  data: GetVotersResponse | WardVoter[],
+  page = 1,
+  limit = 10
+): GetVotersResponse {
   if (Array.isArray(data)) {
     return {
       data,
@@ -235,6 +231,125 @@ export async function getVoters(
       hasPrevPage: page > 1,
     },
   };
+}
+
+function buildVisitListQueryParams(
+  params: GetVisitListVotersParams
+): Record<string, string | number> {
+  const query: Record<string, string | number> = {};
+
+  const partyCode = params.partyCode?.trim();
+  if (partyCode) query.partyCode = partyCode;
+
+  const search = params.search?.trim();
+  if (search) query.search = search;
+
+  const wards = (params.wards ?? params.wardNo)?.trim();
+  if (wards) query.wards = wards;
+
+  if (typeof params.page === "number" && params.page >= 1) {
+    query.page = params.page;
+  }
+
+  if (typeof params.limit === "number" && params.limit >= 1) {
+    query.limit = params.limit;
+  }
+
+  return query;
+}
+
+async function fetchVisitListVoters(
+  endpoint: string,
+  params: GetVisitListVotersParams = {},
+  signal?: AbortSignal
+): Promise<GetVotersResponse> {
+  const { data } = await apiClient.get<GetVotersResponse | WardVoter[]>(
+    endpoint,
+    {
+      params: buildVisitListQueryParams(params),
+      signal,
+    }
+  );
+
+  return normalizePaginatedVotersResponse(
+    data,
+    params.page ?? 1,
+    params.limit ?? 10
+  );
+}
+
+/**
+ * Fetches paginated, filtered voters with family details from GET /api/voters.
+ */
+export async function getVoters(
+  params: GetVotersParams = {},
+  signal?: AbortSignal
+): Promise<GetVotersResponse> {
+  const { data } = await apiClient.get<GetVotersResponse | WardVoter[]>(
+    "/api/voters",
+    {
+      params: buildVotersQueryParams(params),
+      signal,
+    }
+  );
+
+  return normalizePaginatedVotersResponse(
+    data,
+    params.page ?? 1,
+    params.limit ?? 10
+  );
+}
+
+/**
+ * Fetches voters who have visited at least one event from GET /api/admin/voters/event-visits.
+ */
+export async function getEventVisitVoters(
+  params: GetVisitListVotersParams = {},
+  signal?: AbortSignal
+): Promise<GetVotersResponse> {
+  return fetchVisitListVoters("/api/admin/voters/event-visits", params, signal);
+}
+
+/**
+ * Fetches voters who have at least one PR office visit from GET /api/admin/voters/pr-office-visits.
+ */
+export async function getPrOfficeVisitVoters(
+  params: GetVisitListVotersParams = {},
+  signal?: AbortSignal
+): Promise<GetVotersResponse> {
+  return fetchVisitListVoters(
+    "/api/admin/voters/pr-office-visits",
+    params,
+    signal
+  );
+}
+
+export interface AdminEventSummary {
+  id: number;
+  eventName: string;
+}
+
+/**
+ * Fetches admin events (up to 100) to resolve visited event IDs into event names.
+ */
+export async function getAdminEventNameMap(
+  signal?: AbortSignal
+): Promise<Record<number, string>> {
+  const { data } = await apiClient.get<{ data?: AdminEventSummary[] }>(
+    "/api/admin/events",
+    {
+      params: { page: 1, limit: 100 },
+      signal,
+    }
+  );
+  const events = Array.isArray(data?.data) ? data.data : [];
+  const map: Record<number, string> = {};
+  for (const ev of events) {
+    if (typeof ev?.id === "number" && typeof ev?.eventName === "string") {
+      map[ev.id] = ev.eventName;
+    }
+  }
+  return map;
 }
 
 function unwrapVoterResponse(

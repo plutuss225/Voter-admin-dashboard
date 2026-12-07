@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Search,
   UserCheck,
+  UserPlus,
   Users,
 } from "lucide-react";
 import { Card } from "@/components/ui/Card";
@@ -20,11 +21,15 @@ import {
   TableEmptyRow,
   TableRowsSkeleton,
 } from "@/components/ui/Skeleton";
+import { CreateExecutiveModal } from "@/components/modals/CreateExecutiveModal";
 import { OperatorDetailsModal } from "@/components/modals/OperatorDetailsModal";
 import {
+  DEFAULT_STAFF_ROLE_OPTIONS,
+  formatStaffRoleLabel,
   getFieldExecutives,
   parseFieldExecutivesError,
   type FieldExecutive,
+  type StaffRole,
 } from "@/lib/api/field-executives";
 import type { WardsPagination } from "@/lib/api/wards";
 import { useDashboard } from "@/lib/context/DashboardContext";
@@ -66,8 +71,10 @@ export default function OperatorsPage() {
   const [isActiveFilter, setIsActiveFilter] = useState<"all" | "true" | "false">(
     "all"
   );
+  const [roleFilter, setRoleFilter] = useState<StaffRole | "">("");
   const [page, setPage] = useState(1);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [createModalOpen, setCreateModalOpen] = useState(false);
   const [selectedExecutive, setSelectedExecutive] =
     useState<FieldExecutive | null>(null);
 
@@ -95,6 +102,7 @@ export default function OperatorsPage() {
             search: debouncedSearch,
             isActive:
               isActiveFilter === "all" ? undefined : isActiveFilter === "true",
+            role: roleFilter || undefined,
             page,
             limit: PAGE_SIZE,
           },
@@ -127,7 +135,7 @@ export default function OperatorsPage() {
       active = false;
       controller.abort();
     };
-  }, [debouncedSearch, isActiveFilter, page, refreshTick, logout]);
+  }, [debouncedSearch, isActiveFilter, roleFilter, page, refreshTick, logout]);
 
   const totals = useMemo(() => {
     const activeCount = executives.filter((e) => e.isActive).length;
@@ -177,6 +185,15 @@ export default function OperatorsPage() {
               </p>
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setCreateModalOpen(true)}
+            className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#EC6608] px-4 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-[#D9581A]"
+          >
+            <UserPlus className="h-4 w-4" />
+            <span>Register Executive</span>
+          </button>
         </div>
 
         {/* 4 Warm Peach Square KPI Tiles */}
@@ -272,6 +289,23 @@ export default function OperatorsPage() {
 
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
             <select
+              aria-label="Filter executives by role"
+              value={roleFilter}
+              onChange={(e) => {
+                setRoleFilter(e.target.value as StaffRole | "");
+                setPage(1);
+              }}
+              className="h-10 rounded-xl border border-[#E6DFD6] bg-white px-3 text-[13px] font-medium text-[#292524] focus:border-[#D9581A] focus:outline-none"
+            >
+              <option value="">Role: All</option>
+              {DEFAULT_STAFF_ROLE_OPTIONS.map((option) => (
+                <option key={option.role} value={option.role}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+
+            <select
               aria-label="Filter field executives by status"
               value={isActiveFilter}
               onChange={(e) => {
@@ -290,6 +324,7 @@ export default function OperatorsPage() {
               onClick={() => {
                 setSearch("");
                 setDebouncedSearch("");
+                setRoleFilter("");
                 setIsActiveFilter("all");
                 setPage(1);
               }}
@@ -316,6 +351,7 @@ export default function OperatorsPage() {
               <thead className="border-b border-[#EAE4DC] bg-[#FAF8F5] text-xs font-bold whitespace-nowrap text-[#57534E]">
                 <tr>
                   <th className="px-4 py-3">Executive</th>
+                  <th className="px-4 py-3">Role</th>
                   <th className="px-4 py-3">Party</th>
                   <th className="px-4 py-3">Contact</th>
                   <th className="px-4 py-3 text-right">Visited Voters</th>
@@ -327,10 +363,10 @@ export default function OperatorsPage() {
               </thead>
               <tbody className="divide-y divide-[#F2ECE5] bg-white">
                 {loading ? (
-                  <TableRowsSkeleton rows={6} columns={8} />
+                  <TableRowsSkeleton rows={6} columns={9} />
                 ) : executives.length === 0 ? (
                   <TableEmptyRow
-                    colSpan={8}
+                    colSpan={9}
                     icon={<UserCheck className="h-5 w-5" />}
                     title={
                       error
@@ -349,6 +385,7 @@ export default function OperatorsPage() {
                         : () => {
                             setSearch("");
                             setDebouncedSearch("");
+                            setRoleFilter("");
                             setIsActiveFilter("all");
                             setPage(1);
                           }
@@ -365,6 +402,11 @@ export default function OperatorsPage() {
                         <p className="text-[11px] font-normal text-[#78716C]">
                           ID #{exec.id}
                         </p>
+                      </td>
+                      <td className="px-4 py-3.5 align-middle whitespace-nowrap">
+                        <Badge tone="neutral">
+                          {formatStaffRoleLabel(exec.role)}
+                        </Badge>
                       </td>
                       <td className="px-4 py-3.5 align-middle whitespace-nowrap">
                         <Badge tone="orange">{exec.partyCode}</Badge>
@@ -469,6 +511,15 @@ export default function OperatorsPage() {
         key={selectedExecutive?.id ?? "executive-closed"}
         operator={selectedExecutive}
         onClose={() => setSelectedExecutive(null)}
+      />
+
+      <CreateExecutiveModal
+        open={createModalOpen}
+        onCreated={() => {
+          setPage(1);
+          setRefreshTick((t) => t + 1);
+        }}
+        onClose={() => setCreateModalOpen(false)}
       />
     </div>
   );

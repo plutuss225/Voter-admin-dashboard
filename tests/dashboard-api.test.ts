@@ -6,6 +6,7 @@ import {
   getAdminDashboardStats,
   getAdminDashboardVoterDistribution,
   getAdminDashboardWards,
+  getAdminDashboardWardVerificationChart,
   parseDashboardStatsError,
   parseDashboardVoterDistributionError,
   parseDashboardWardsError,
@@ -118,6 +119,48 @@ describe("dashboard API client", () => {
     assert.equal(wards[0].verifiedRoll, 18);
     assert.equal(wards[1].code, "W-09");
     assert.equal(wards[1].verifiedRoll, 0);
+  });
+
+  it("fetches ward verification chart data from dedicated endpoint", async () => {
+    let capturedUrl = "";
+    let capturedParams: Record<string, string> | undefined;
+
+    apiClient.get = (async (url: string, config?: { params?: Record<string, string> }) => {
+      capturedUrl = url;
+      capturedParams = config?.params;
+      return {
+        data: {
+          partyCode: "PTY-DL-01",
+          totalWards: 1,
+          wards: [
+            {
+              id: 1,
+              wardNo: "24",
+              code: "W-24",
+              name: "Shastri Nagar",
+              zone: "Zone A",
+              totalElectors: 20,
+              verifiedRoll: 18,
+              pendingBloAudit: 2,
+              slaCompliance: 90,
+              eroOfficer: "A. Kulkarni",
+            },
+          ],
+        },
+      };
+    }) as typeof apiClient.get;
+
+    const wards = await getAdminDashboardWardVerificationChart({
+      search: "Shastri",
+      zone: "Zone A",
+    });
+
+    assert.equal(capturedUrl, "/api/admin/dashboard/ward-verification-chart");
+    assert.deepEqual(capturedParams, { search: "Shastri", zone: "Zone A" });
+    assert.equal(wards.length, 1);
+    assert.equal(wards[0].code, "W-24");
+    assert.equal(wards[0].verifiedRoll, 18);
+    assert.equal(wards[0].pendingBloAudit, 2);
   });
 
   it("fetches voter distribution segments and joins ward arrays", async () => {
