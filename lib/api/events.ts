@@ -63,6 +63,20 @@ export interface PaginatedVoterFrequencyResponse {
   pagination: PaginationMeta;
 }
 
+export interface VoterMismatchRecord {
+  id: number;
+  voterId: number;
+  fieldName?: string | null;
+  oldValue?: string | null;
+  newValue?: string | null;
+  remarks?: string | null;
+  notes?: string | null;
+  status?: string | null;
+  reportedByName?: string | null;
+  createdAt?: string | null;
+  [key: string]: unknown;
+}
+
 export interface EventPayload {
   eventName: string;
   place: string;
@@ -150,6 +164,23 @@ export async function listEvents(
     credentials: "include",
   });
   return handleResponse<PaginatedEventsResponse>(res);
+}
+
+export async function getVoterMismatchRecords(
+  voterId: number | string,
+  token?: string
+): Promise<VoterMismatchRecord[]> {
+  const url = new URL(`${getBackendBaseUrl()}/api/admin/mismatch-records`);
+  url.searchParams.set("voterId", String(voterId));
+  url.searchParams.set("limit", "50");
+
+  const res = await fetch(url.toString(), {
+    method: "GET",
+    headers: getAuthHeaders(token),
+    credentials: "include",
+  });
+  const data = await handleResponse<{ data?: VoterMismatchRecord[] } | VoterMismatchRecord[]>(res);
+  return Array.isArray(data) ? data : (data.data ?? []);
 }
 
 export async function getVoterFrequency(
