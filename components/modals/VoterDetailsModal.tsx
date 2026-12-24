@@ -25,6 +25,10 @@ import type { WardVoter } from "@/lib/api/wards";
 import { useDashboard } from "@/lib/context/DashboardContext";
 import { cn } from "@/lib/utils/cn";
 import { ErrorBanner } from "@/components/ui/Skeleton";
+import {
+  getVoterMismatchRecords,
+  type VoterMismatchRecord,
+} from "@/lib/api/events";
 
 interface VoterDetailsModalProps {
   voter: WardVoter | null;
@@ -51,6 +55,10 @@ export function VoterDetailsModal({
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [activeTab, setActiveTab] = useState<"details" | "mismatch">("details");
+  const [mismatchRecords, setMismatchRecords] = useState<VoterMismatchRecord[]>([]);
+  const [mismatchLoading, setMismatchLoading] = useState(false);
+  const [mismatchError, setMismatchError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!voter) return;
@@ -102,6 +110,36 @@ export function VoterDetailsModal({
       controller.abort();
     };
   }, [voter?.id, refreshTick, logout, onClose]);
+
+  useEffect(() => {
+    setActiveTab("details");
+    setMismatchRecords([]);
+    setMismatchError(null);
+  }, [voter?.id]);
+
+  useEffect(() => {
+    if (!voter?.id || activeTab !== "mismatch") return;
+    let active = true;
+    setMismatchLoading(true);
+    setMismatchError(null);
+    getVoterMismatchRecords(voter.id)
+      .then((records) => {
+        if (active) setMismatchRecords(records);
+      })
+      .catch((err) => {
+        if (active) {
+          setMismatchError(
+            err instanceof Error ? err.message : "Failed to load mismatch data"
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setMismatchLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [voter?.id, activeTab]);
 
   if (!voter) return null;
 
@@ -229,6 +267,97 @@ export function VoterDetailsModal({
           </button>
         </div>
 
+        <div className="flex border-b border-[#EFEAE3] bg-[#FAF7F2]/60 px-5 sm:px-6">
+          <button
+            type="button"
+            onClick={() => setActiveTab("details")}
+            className={cn(
+              "border-b-2 px-3 py-2.5 text-xs font-bold transition-colors",
+              activeTab === "details"
+                ? "border-[#EC6608] text-[#EC6608]"
+                : "border-transparent text-[#78716C] hover:text-[#1C1917]"
+            )}
+          >
+            Details
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("mismatch")}
+            className={cn(
+              "border-b-2 px-3 py-2.5 text-xs font-bold transition-colors",
+              activeTab === "mismatch"
+                ? "border-[#EC6608] text-[#EC6608]"
+                : "border-transparent text-[#78716C] hover:text-[#1C1917]"
+            )}
+          >
+            Mismatch Data
+          </button>
+        </div>
+
+        {activeTab === "mismatch" ? (
+          <div className="space-y-3 p-5 sm:p-6">
+            {mismatchLoading ? (
+              <div className="flex items-center justify-center gap-2 py-8 text-xs text-[#78716C]">
+                <Loader2 className="h-4 w-4 animate-spin text-[#EC6608]" />
+                Loading mismatch records...
+              </div>
+            ) : mismatchError ? (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
+                {mismatchError}
+              </div>
+            ) : mismatchRecords.length === 0 ? (
+              <div className="rounded-xl border border-[#EFEAE3] bg-[#FAF7F2]/60 px-4 py-8 text-center text-xs text-[#78716C]">
+                No mismatch records found for this voter.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {mismatchRecords.map((rec) => (
+                  <div
+                    key={rec.id}
+                    className="rounded-xl border border-[#EAE4DC] bg-[#FFFDFB] p-3.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-[#1C1917]">
+                        {rec.fieldName ?? "Field Mismatch"}
+                      </span>
+                      <span className="text-[11px] text-[#78716C]">
+                        {rec.createdAt ? formatDate(String(rec.createdAt)) : "—"}
+                      </span>
+                    </div>
+                    <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div className="rounded-lg bg-[#FAF7F2] px-2.5 py-1.5">
+                        <span className="block text-[10px] font-bold uppercase text-[#78716C]">
+                          Old Value
+                        </span>
+                        <span className="text-[#44403C]">
+                          {rec.oldValue ?? "—"}
+                        </span>
+                      </div>
+                      <div className="rounded-lg bg-[#FDF0E6]/60 px-2.5 py-1.5">
+                        <span className="block text-[10px] font-bold uppercase text-[#C85014]">
+                          New Value
+                        </span>
+                        <span className="font-semibold text-[#1C1917]">
+                          {rec.newValue ?? "—"}
+                        </span>
+                      </div>
+                    </div>
+                    {(rec.remarks || rec.notes || rec.reportedByName) && (
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#57534E]">
+                        <span>{rec.remarks ?? rec.notes ?? ""}</span>
+                        {rec.reportedByName && (
+                          <span className="font-medium">
+                            By: {rec.reportedByName}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
         <div className="space-y-4 p-5 sm:p-6">
           {error && (
             <ErrorBanner
@@ -415,6 +544,7 @@ export function VoterDetailsModal({
             <span>Registered: {formatDate(displayVoter.createdAt)}</span>
           </div>
         </div>
+        )}
 
         {/* Footer */}
         <div className="flex justify-end border-t border-[#EFEAE3] px-5 py-3.5 sm:px-6">
