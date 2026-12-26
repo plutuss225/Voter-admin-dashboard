@@ -11,16 +11,8 @@ import {
 } from "@/lib/api/dashboard";
 import { formatIndianNumber } from "@/lib/utils/format";
 import { useDashboard } from "@/lib/context/DashboardContext";
-import type { WardRecord, WardZone } from "@/lib/types/electoral";
+import type { WardRecord } from "@/lib/types/electoral";
 import { cn } from "@/lib/utils/cn";
-
-const ZONES: Array<"All" | WardZone> = [
-  "All",
-  "Zone A",
-  "Zone B",
-  "Zone C",
-  "Zone D",
-];
 
 function formatAxisOrBarValue(value: number): string {
   if (value >= 1000) {
@@ -55,9 +47,7 @@ export function WardVerificationChart() {
     logout,
   } = useDashboard();
 
-  const [zoneFilter, setZoneFilter] = useState<"All" | WardZone>("All");
-  const [searchInput, setSearchInput] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [chartWardFilter, setChartWardFilter] = useState<string>("all");
   const [hoveredId, setHoveredId] = useState<number | null>(null);
 
   const [chartWards, setChartWards] = useState<WardRecord[]>([]);
@@ -65,18 +55,7 @@ export function WardVerificationChart() {
   const [error, setError] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const next = searchInput.trim();
-      if (next !== debouncedSearch) {
-        setLoading(true);
-      }
-      setDebouncedSearch(next);
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [searchInput, debouncedSearch]);
-
-  const hasApiQueryFilter = zoneFilter !== "All" || debouncedSearch !== "";
+  const hasApiQueryFilter = chartWardFilter !== "all";
 
   useEffect(() => {
     if (!authHydrated || !authSession?.token) {
@@ -95,10 +74,7 @@ export function WardVerificationChart() {
 
       try {
         const list = await getAdminDashboardWardVerificationChart(
-          {
-            zone: zoneFilter === "All" ? undefined : zoneFilter,
-            search: debouncedSearch || undefined,
-          },
+          {},
           controller.signal
         );
         if (!active) return;
@@ -127,15 +103,14 @@ export function WardVerificationChart() {
       active = false;
       controller.abort();
     };
-  }, [authHydrated, authSession?.token, zoneFilter, debouncedSearch, refreshTick, logout]);
+  }, [authHydrated, authSession?.token, refreshTick, logout]);
 
-  const displayedWards = useMemo(
-    () =>
-      hasApiQueryFilter
-        ? chartWards
-        : chartWards.slice(0, 12),
-    [hasApiQueryFilter, chartWards]
-  );
+  const displayedWards = useMemo(() => {
+    if (chartWardFilter === "all") {
+      return chartWards.slice(0, 12);
+    }
+    return chartWards.filter((w) => String(w.id) === chartWardFilter);
+  }, [chartWards, chartWardFilter]);
 
   const highlightedWardId =
     hoveredId ??
@@ -160,9 +135,7 @@ export function WardVerificationChart() {
   };
 
   const handleResetFilters = () => {
-    setZoneFilter("All");
-    setSearchInput("");
-    setDebouncedSearch("");
+    setChartWardFilter("all");
   };
 
   return (
@@ -196,43 +169,25 @@ export function WardVerificationChart() {
         </div>
       </div>
 
-      {/* Zone Quick Filter Tabs, Search & Active Ward Summary Pill */}
+      {/* Search & Active Ward Summary Pill */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex max-w-full flex-wrap items-center gap-1 rounded-xl bg-[#F5F1EC] p-1">
-            {ZONES.map((zone) => (
-              <button
-                key={zone}
-                type="button"
-                onClick={() => {
-                  if (zone !== zoneFilter) {
-                    setLoading(true);
-                  }
-                  setZoneFilter(zone);
-                }}
-                className={cn(
-                  "rounded-lg px-3 py-1.5 text-[11.5px] font-bold transition-colors",
-                  zoneFilter === zone
-                    ? "bg-[#EC6608] text-white shadow-2xs"
-                    : "text-[#57534E] hover:text-[#1C1917]"
-                )}
-              >
-                {zone === "All" ? "All Wards" : zone}
-              </button>
-            ))}
-          </div>
 
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-2.5 left-2.5 h-3.5 w-3.5 text-[#9CA3AF]" />
-            <input
-              type="search"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              aria-label="Search dashboard wards"
-              placeholder="Search ward or ERO..."
-              className="h-8.5 w-44 rounded-xl border border-[#E6DFD6] bg-white pr-2.5 pl-8 text-xs text-[#1C1917] placeholder-[#8C837A] focus:border-[#EC6608] focus:outline-none sm:w-48"
-            />
-          </div>
+          <select
+            aria-label="Select ward"
+            value={chartWardFilter}
+            onChange={(e) => setChartWardFilter(e.target.value)}
+            className="h-8.5 w-48 rounded-xl border border-[#E6DFD6] bg-white px-3 text-xs font-medium text-[#1C1917] focus:border-[#EC6608] focus:outline-none sm:w-56"
+          >
+            <option value="all">
+              All Wards ({chartWards.length})
+            </option>
+            {chartWards.map((w) => (
+              <option key={w.id} value={String(w.id)}>
+                {w.code || `W-${w.wardNo}`} - {w.name}
+              </option>
+            ))}
+          </select>
         </div>
 
         {activeWard ? (
@@ -278,7 +233,7 @@ export function WardVerificationChart() {
             <p className="mt-1 text-xs text-[#78716C]">
               {error
                 ? "Retry loading ward definitions from the server."
-                : "Try switching zones or clearing your search query."}
+                : "Try clearing your search query."}
             </p>
             {(hasApiQueryFilter || error) && (
               <button

@@ -1,6 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import {
+  getAdminAssemblies,
+  type AdminAssembly,
+} from "@/lib/api/dashboard";
 import axios from "axios";
 import {
   Building2,
@@ -109,6 +113,8 @@ export default function VotersPage() {
   const [eventNameMap, setEventNameMap] = useState<Record<number, string>>({});
 
   const [wardOptions, setWardOptions] = useState<ApiWard[]>([]);
+  const [assemblies, setAssemblies] = useState<AdminAssembly[]>([]);
+  const [selectedAssemblyId, setSelectedAssemblyId] = useState<string>("");
   const [debouncedSearch, setDebouncedSearch] = useState(searchQuery);
   const [wardNoFilter, setWardNoFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -177,6 +183,14 @@ export default function VotersPage() {
       controller.abort();
     };
   }, [activeTab, refreshTick]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getAdminAssemblies(controller.signal)
+      .then((list) => setAssemblies(list))
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -362,6 +376,24 @@ export default function VotersPage() {
               </p>
             </div>
           </div>
+
+          <select
+            aria-label="Select Assembly Constituency"
+            value={selectedAssemblyId}
+            onChange={(e) => {
+              setSelectedAssemblyId(e.target.value);
+              setPage(1);
+            }}
+            className="h-9.5 w-full rounded-xl border border-[#E6DFD6] bg-white px-3 text-xs font-semibold text-[#1C1917] focus:border-[#EC6608] focus:outline-none sm:w-56"
+          >
+            <option value="">All Constituencies</option>
+            {assemblies.map((a) => (
+              <option key={a.id} value={String(a.id)}>
+                {a.assemblyNo ? `${a.assemblyNo} - ` : ""}
+                {a.name} ({a.assemblyCode})
+              </option>
+            ))}
+          </select>
         </div>
 
         {/* Tabs */}

@@ -9,6 +9,15 @@ export interface AdminDashboardStatsResponse {
   totalBooths: number;
 }
 
+export interface AdminAssembly {
+  id: number;
+  name: string;
+  assemblyCode: string;
+  assemblyNo?: string | null;
+  city?: string | null;
+  state?: string | null;
+}
+
 export interface AdminDashboardWardDefinition {
   id: number;
   wardNo: string;
@@ -114,6 +123,19 @@ function mapWardDefinitionToRecord(
 /**
  * Fetches party-scoped dashboard summary stats from GET /api/admin/dashboard/stats.
  */
+export async function getAdminAssemblies(
+  signal?: AbortSignal
+): Promise<AdminAssembly[]> {
+  const response = await apiClient.get<{ data?: AdminAssembly[] }>(
+    "/api/admin/assemblies",
+    {
+      headers: getDashboardAuthHeaders(),
+      signal,
+    }
+  );
+  return Array.isArray(response.data?.data) ? response.data.data : [];
+}
+
 export async function getAdminDashboardStats(
   signal?: AbortSignal
 ): Promise<AdminDashboardStatsResponse> {

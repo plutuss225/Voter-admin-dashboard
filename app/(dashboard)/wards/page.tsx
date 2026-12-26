@@ -3,6 +3,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
+  getAdminAssemblies,
+  type AdminAssembly,
+} from "@/lib/api/dashboard";
+import {
   Building2,
   ChevronLeft,
   ChevronRight,
@@ -68,6 +72,16 @@ export default function WardsPage() {
 
   const [wardSearch, setWardSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [assemblies, setAssemblies] = useState<AdminAssembly[]>([]);
+  const [selectedAssemblyId, setSelectedAssemblyId] = useState<string>("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getAdminAssemblies(controller.signal)
+      .then((list) => setAssemblies(list))
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
   const [wardNoInput, setWardNoInput] = useState("");
   const [debouncedWardNo, setDebouncedWardNo] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -264,12 +278,32 @@ export default function WardsPage() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-[#F6DFCE] bg-[#FDF4EC] px-4 py-2 text-xs font-bold text-[#C85014]">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <select
+              aria-label="Select Assembly Constituency"
+              value={selectedAssemblyId}
+              onChange={(e) => {
+                setSelectedAssemblyId(e.target.value);
+                setPage(1);
+              }}
+              className="h-9.5 w-full rounded-xl border border-[#E6DFD6] bg-white px-3 text-xs font-semibold text-[#1C1917] focus:border-[#EC6608] focus:outline-none sm:w-56"
+            >
+              <option value="">All Constituencies</option>
+              {assemblies.map((a) => (
+                <option key={a.id} value={String(a.id)}>
+                  {a.assemblyNo ? `${a.assemblyNo} - ` : ""}
+                  {a.name} ({a.assemblyCode})
+                </option>
+              ))}
+            </select>
+
+            <div className="rounded-xl border border-[#F6DFCE] bg-[#FDF4EC] px-4 py-2 text-xs font-bold text-[#C85014]">
             {statsLoading ? (
               <Skeleton tone="peach" className="h-4 w-20" />
             ) : (
               `${stats.totalWards} Wards`
             )}
+          </div>
           </div>
         </div>
 
